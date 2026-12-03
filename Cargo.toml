@@ -1,0 +1,49 @@
+[package]
+name = "git-hearth"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Deterministic 16-bit pixel retro RPG campfire generator for GitHub Profile READMEs"
+license = "MIT"
+repository = "https://github.com/thimira20011/git-hearth"
+readme = "README.md"
+keywords = ["github", "readme", "pixel-art", "gif", "campfire"]
+categories = ["command-line-utilities", "graphics", "multimedia::images"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+gif = "0.14"
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unused_must_use = "deny"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Selective pedantic allows for pixel-art coordinate/color math:
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+module_name_repetitions = "allow"
+too_many_lines = "allow"
+struct_excessive_bools = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

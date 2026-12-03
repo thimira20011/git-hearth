@@ -1,0 +1,311 @@
+name: "git-hearth"
+description: "Generate a deterministic 16-bit pixel RPG campfire scene for your GitHub Profile README"
+author: "Thimira Niranjaya"
+branding:
+  icon: "sun"
+  color: "orange"
+
+inputs:
+  username:
+    description: "GitHub username to visualize (defaults to repository owner)"
+    required: false
+    default: "${{ github.repository_owner }}"
+  github_token:
+    description: "GitHub token for GraphQL contribution calendar access"
+    required: false
+    default: "${{ github.token }}"
+  theme:
+    description: "Theme to render: dark, light, or both"
+    required: false
+    default: "both"
+  format:
+    description: "Format to render: gif, png, or both"
+    required: false
+    default: "both"
+  biome:
+    description: "Biome override: auto, forest-clearing, pine-snow, autumn-woods, arcane-ruins, coastal-cliff"
+    required: false
+    default: "auto"
+  season:
+    description: "Season override: auto, spring, summer, autumn, winter"
+    required: false
+    default: "auto"
+  hero_class:
+    description: "Hero class override: auto, forge-knight, arcane-mage, shadow-ranger, sky-artificer, iron-paladin, guild-cleric, wandering-bard"
+    required: false
+    default: "auto"
+  scale:
+    description: "Nearest-neighbor upscale factor (1..4; 3 = 480x288)"
+    required: false
+    default: "3"
+  hud:
+    description: "Enable subtle 3x5 retro RPG nameplate badge (true/false)"
+    required: false
+    default: "false"
+  no_frame:
+    description: "Disable rounded transparent corner mask and 1px diorama border (true/false)"
+    required: false
+    default: "false"
+  output_dir:
+    description: "Output directory inside the repository"
+    required: false
+    default: "hearth"
+  prefix:
+    description: "Output filename prefix"
+    required: false
+    default: "hearth"
+  commit:
+    description: "Automatically commit and push updated campfire assets when changed (keep false for split render/publish jobs)"
+    required: false
+    default: "false"
+  commit_message:
+    description: "Git commit message when commit is enabled"
+    required: false
+    default: "chore(hearth): update campfire scene"
+
+outputs:
+  dark_gif:
+    description: "Path to generated dark-theme GIF (if rendered)"
+    value: ${{ steps.render.outputs.dark_gif }}
+  dark_png:
+    description: "Path to generated dark-theme PNG (if rendered)"
+    value: ${{ steps.render.outputs.dark_png }}
+  light_gif:
+    description: "Path to generated light-theme GIF (if rendered)"
+    value: ${{ steps.render.outputs.light_gif }}
+  light_png:
+    description: "Path to generated light-theme PNG (if rendered)"
+    value: ${{ steps.render.outputs.light_png }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve git-hearth binary
+      id: binary
+      shell: bash
+      env:
+        RELEASE_REPO: "thimira20011/git-hearth"
+      run: |
+        set -euo pipefail
+
+        VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$GITHUB_ACTION_PATH/Cargo.toml" | head -n 1)"
+        if [ -z "$VERSION" ]; then
+          echo "::error::Failed to read version from $GITHUB_ACTION_PATH/Cargo.toml"
+          exit 1
+        fi
+        TAG="v${VERSION}"
+
+        TARGET=""
+        EXT="tar.gz"
+        BIN_NAME="git-hearth"
+
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64)
+            TARGET="x86_64-unknown-linux-musl"
+            ;;
+          Linux-ARM64)
+            TARGET="aarch64-unknown-linux-musl"
+            ;;
+          macOS-X64)
+            TARGET="x86_64-apple-darwin"
+            ;;
+          macOS-ARM64)
+            TARGET="aarch64-apple-darwin"
+            ;;
+          Windows-X64)
+            TARGET="x86_64-pc-windows-msvc"
+            EXT="zip"
+            BIN_NAME="git-hearth.exe"
+            ;;
+        esac
+
+        BIN_DIR="${RUNNER_TEMP}/git-hearth-bin"
+        mkdir -p "$BIN_DIR"
+        BIN_PATH=""
+
+        if [ -n "$TARGET" ]; then
+          ARCHIVE="git-hearth-${TAG}-${TARGET}.${EXT}"
+          BASE_URL="https://github.com/${RELEASE_REPO}/releases/download/${TAG}"
+          ARCHIVE_PATH="${BIN_DIR}/${ARCHIVE}"
+          SHA_PATH="${BIN_DIR}/${ARCHIVE}.sha256"
+
+          echo "Attempting prebuilt release download: ${BASE_URL}/${ARCHIVE}"
+          if curl -fsSL --retry 3 --retry-delay 2 -o "$ARCHIVE_PATH" "${BASE_URL}/${ARCHIVE}" \
+            && curl -fsSL --retry 3 --retry-delay 2 -o "$SHA_PATH" "${BASE_URL}/${ARCHIVE}.sha256"; then
+            echo "Verifying SHA-256 checksum for ${ARCHIVE}..."
+            (
+              cd "$BIN_DIR"
+              if command -v sha256sum >/dev/null 2>&1; then
+                sha256sum -c "${ARCHIVE}.sha256"
+              elif command -v shasum >/dev/null 2>&1; then
+                shasum -a 256 -c "${ARCHIVE}.sha256"
+              else
+                echo "::error::Neither sha256sum nor shasum is available to verify ${ARCHIVE}"
+                exit 1
+              fi
+            )
+
+            if [ "$EXT" = "tar.gz" ]; then
+              tar -xzf "$ARCHIVE_PATH" -C "$BIN_DIR"
+            else
+              unzip -qo "$ARCHIVE_PATH" -d "$BIN_DIR"
+            fi
+
+            if [ ! -f "${BIN_DIR}/${BIN_NAME}" ]; then
+              echo "::error::Expected binary ${BIN_NAME} not found inside ${ARCHIVE}"
+              exit 1
+            fi
+            chmod +x "${BIN_DIR}/${BIN_NAME}" || true
+            BIN_PATH="${BIN_DIR}/${BIN_NAME}"
+          else
+            echo "::notice::No matching prebuilt release asset for ${TAG} (${TARGET}); falling back to cargo build --release"
+            rm -f "$ARCHIVE_PATH" "$SHA_PATH"
+          fi
+        else
+          echo "::notice::Unsupported prebuilt platform (${RUNNER_OS}-${RUNNER_ARCH}); falling back to cargo build --release"
+        fi
+
+        if [ -z "$BIN_PATH" ]; then
+          if ! command -v cargo >/dev/null 2>&1; then
+            echo "::error::Prebuilt binary unavailable and cargo is not installed on this runner"
+            exit 1
+          fi
+          TARGET_DIR="${RUNNER_TEMP}/git-hearth-target"
+          cargo build --release \
+            --manifest-path "$GITHUB_ACTION_PATH/Cargo.toml" \
+            --target-dir "$TARGET_DIR"
+          BIN_PATH="${TARGET_DIR}/release/${BIN_NAME}"
+        fi
+
+        echo "bin_path=${BIN_PATH}" >> "$GITHUB_OUTPUT"
+
+    - name: Render campfire assets
+      id: render
+      shell: bash
+      env:
+        BIN_PATH: ${{ steps.binary.outputs.bin_path }}
+        HEARTH_USER: ${{ inputs.username }}
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        HEARTH_THEME: ${{ inputs.theme }}
+        HEARTH_FORMAT: ${{ inputs.format }}
+        HEARTH_BIOME: ${{ inputs.biome }}
+        HEARTH_SEASON: ${{ inputs.season }}
+        HEARTH_CLASS: ${{ inputs.hero_class }}
+        HEARTH_SCALE: ${{ inputs.scale }}
+        HEARTH_HUD: ${{ inputs.hud }}
+        HEARTH_NO_FRAME: ${{ inputs.no_frame }}
+        HEARTH_OUTPUT_DIR: ${{ inputs.output_dir }}
+        HEARTH_PREFIX: ${{ inputs.prefix }}
+      run: |
+        set -euo pipefail
+
+        args=(
+          generate
+          --user "$HEARTH_USER"
+          --theme "$HEARTH_THEME"
+          --format "$HEARTH_FORMAT"
+          --biome "$HEARTH_BIOME"
+          --season "$HEARTH_SEASON"
+          --class "$HEARTH_CLASS"
+          --scale "$HEARTH_SCALE"
+          --output-dir "$HEARTH_OUTPUT_DIR"
+          --prefix "$HEARTH_PREFIX"
+          --verbose
+        )
+
+        if [ "$HEARTH_HUD" = "true" ]; then
+          args+=(--hud)
+        fi
+        if [ "$HEARTH_NO_FRAME" = "true" ]; then
+          args+=(--no-frame)
+        fi
+
+        "$BIN_PATH" "${args[@]}"
+
+        DARK_GIF="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-dark.gif"
+        DARK_PNG="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-dark.png"
+        LIGHT_GIF="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.gif"
+        LIGHT_PNG="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.png"
+
+        [ -f "$DARK_GIF" ] && echo "dark_gif=${DARK_GIF}" >> "$GITHUB_OUTPUT" || echo "dark_gif=" >> "$GITHUB_OUTPUT"
+        [ -f "$DARK_PNG" ] && echo "dark_png=${DARK_PNG}" >> "$GITHUB_OUTPUT" || echo "dark_png=" >> "$GITHUB_OUTPUT"
+        [ -f "$LIGHT_GIF" ] && echo "light_gif=${LIGHT_GIF}" >> "$GITHUB_OUTPUT" || echo "light_gif=" >> "$GITHUB_OUTPUT"
+        [ -f "$LIGHT_PNG" ] && echo "light_png=${LIGHT_PNG}" >> "$GITHUB_OUTPUT" || echo "light_png=" >> "$GITHUB_OUTPUT"
+
+        WIDTH=$((160 * HEARTH_SCALE))
+        HEIGHT=$((96 * HEARTH_SCALE))
+
+        {
+          echo "## git-hearth Render Summary"
+          echo ""
+          echo "- **User:** \`@${HEARTH_USER}\`"
+          echo "- **Options:** theme=\`${HEARTH_THEME}\`, format=\`${HEARTH_FORMAT}\`, biome=\`${HEARTH_BIOME}\`, season=\`${HEARTH_SEASON}\`, class=\`${HEARTH_CLASS}\`, scale=\`${HEARTH_SCALE}x\` (${WIDTH}x${HEIGHT})"
+          echo ""
+          echo "| Asset | Format | Size |"
+          echo "| --- | --- | --- |"
+          for file in "$DARK_GIF" "$DARK_PNG" "$LIGHT_GIF" "$LIGHT_PNG"; do
+            if [ -f "$file" ]; then
+              bytes="$(wc -c < "$file" | tr -d '[:space:]')"
+              kb_whole=$((bytes / 1024))
+              kb_tenth=$(((bytes % 1024) * 10 / 1024))
+              ext="${file##*.}"
+              fmt="$(printf '%s' "$ext" | tr '[:lower:]' '[:upper:]')"
+              echo "| \`${file}\` | ${fmt} | ${kb_whole}.${kb_tenth} KB (${bytes} B) |"
+            fi
+          done
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Commit and push campfire assets
+      if: inputs.commit == 'true'
+      shell: bash
+      env:
+        HEARTH_OUTPUT_DIR: ${{ inputs.output_dir }}
+        HEARTH_PREFIX: ${{ inputs.prefix }}
+        COMMIT_MESSAGE: ${{ inputs.commit_message }}
+      run: |
+        set -euo pipefail
+
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+        shopt -s nullglob
+        files=(
+          "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-dark.gif"
+          "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-dark.png"
+          "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.gif"
+          "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.png"
+        )
+        existing=()
+        for file in "${files[@]}"; do
+          if [ -f "$file" ]; then
+            existing+=("$file")
+          fi
+        done
+
+        if [ "${#existing[@]}" -eq 0 ]; then
+          echo "No rendered campfire assets found to commit."
+          exit 0
+        fi
+
+        git add -- "${existing[@]}"
+        if git diff --cached --quiet; then
+          echo "No campfire asset changes to commit."
+          exit 0
+        fi
+
+        git commit -m "$COMMIT_MESSAGE"
+
+        for attempt in 1 2 3; do
+          if git push; then
+            exit 0
+          fi
+          if [ "$attempt" -lt 3 ]; then
+            backoff=$((2 ** attempt))
+            echo "git push failed (attempt ${attempt}/3); rebasing and retrying in ${backoff}s..."
+            sleep "$backoff"
+            git pull --rebase --autostash
+          fi
+        done
+
+        echo "::error::Failed to push campfire asset commit after 3 attempts"
+        exit 1

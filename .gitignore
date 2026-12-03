@@ -1,0 +1,18 @@
+# Rust build artifacts
+/target
+**/*.rs.bk
+*.pdb
+
+# Editor & OS metadata
+.DS_Store
+Thumbs.db
+/.idea
+/.vscode
+
+# Local scratch previews & generated outputs at repo root
+/out/
+/preview/
+/hearth-*.gif
+/hearth-*.png
+/preview.html
+/stats.json
