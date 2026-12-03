@@ -23,7 +23,7 @@ use git_hearth::{
 
 const GIF89A_HEADER: &[u8; 6] = b"GIF89a";
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-const GIF_SIZE_BUDGET_BYTES: usize = 400_000;
+const GIF_SIZE_BUDGET_BYTES: usize = 900_000;
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -209,10 +209,17 @@ fn gate2_seamless_loop_and_gif_png_decode_roundtrip_preserve_transparency() {
     let scale = DEFAULT_SCALE;
     let expected_width = NATIVE_WIDTH * u16::from(scale);
     let expected_height = NATIVE_HEIGHT * u16::from(scale);
+    assert_eq!(NATIVE_WIDTH, 280);
+    assert_eq!(NATIVE_HEIGHT, 104);
+    assert_eq!(FRAME_COUNT, 24);
+    assert_eq!(expected_width, 840);
+    assert_eq!(expected_height, 312);
 
     for theme in [Theme::Dark, Theme::Light] {
         let frames = render_animation(&world, theme);
         assert_eq!(frames.len(), FRAME_COUNT);
+        assert_eq!(frames[0].width(), NATIVE_WIDTH);
+        assert_eq!(frames[0].height(), NATIVE_HEIGHT);
 
         // Seamless loop boundary invariant: frame(FRAME_COUNT) == frame(0).
         let frame_0 = render_frame(&world, theme, 0);
@@ -220,7 +227,7 @@ fn gate2_seamless_loop_and_gif_png_decode_roundtrip_preserve_transparency() {
         assert_eq!(frames[0], frame_0);
         assert_eq!(
             frame_0, frame_wrap,
-            "loop boundary frame(36) must equal frame(0) pixel-for-pixel for {theme:?}"
+            "loop boundary frame({FRAME_COUNT}) must equal frame(0) pixel-for-pixel for {theme:?}"
         );
         assert_eq!(frames[STATIC_HERO_FRAME], render_static(&world, theme));
 
@@ -372,7 +379,7 @@ fn gate2_seamless_loop_and_gif_png_decode_roundtrip_preserve_transparency() {
     );
 }
 
-/// Gate 3: Palette count <= 256, GIF size < 400 KB, and valid headers across all 9 mock presets.
+/// Gate 3: Palette count <= 256, GIF size < 900 KB, and valid headers across all 9 mock presets.
 #[test]
 fn gate3_all_mock_presets_respect_palette_and_size_budgets() {
     let date = SimpleDate::new(2026, 6, 15).expect("valid date");
@@ -386,6 +393,8 @@ fn gate3_all_mock_presets_respect_palette_and_size_budgets() {
         for theme in [Theme::Dark, Theme::Light] {
             let frames = render_animation(&world, theme);
             assert_eq!(frames.len(), FRAME_COUNT);
+            assert_eq!(frames[0].width(), NATIVE_WIDTH);
+            assert_eq!(frames[0].height(), NATIVE_HEIGHT);
 
             let palette = GlobalPalette::from_frames(&frames);
             assert!(
@@ -415,7 +424,7 @@ fn gate3_all_mock_presets_respect_palette_and_size_budgets() {
             );
             assert!(
                 gif_bytes.len() < GIF_SIZE_BUDGET_BYTES,
-                "GIF exceeded 400 KB budget for {} ({theme:?}): {} bytes",
+                "GIF exceeded 900 KB budget for {} ({theme:?}): {} bytes",
                 preset.slug(),
                 gif_bytes.len()
             );
@@ -617,6 +626,9 @@ fn gate5_end_to_end_generate_assets_and_preview_html() {
     assert_eq!(html.len() as u64, html_bytes);
     assert!(html.contains("#0d1117"));
     assert!(html.contains("#ffffff"));
+    assert!(html.contains("max-width: 860px"));
+    assert!(html.contains("width: 100%"));
+    assert!(html.contains("image-rendering: pixelated"));
     assert!(html.contains("hearth-dark.gif"));
     assert!(html.contains("hearth-light.gif"));
     assert!(html.contains("hearth-dark.png"));

@@ -1,4 +1,7 @@
 //! `git-hearth` — Deterministic 16-bit Pixel Retro RPG Campfire generator for GitHub Profile READMEs.
+//!
+//! Renders a panoramic `280x104` native (`840x312` at `3x` default scale) seamlessly looping
+//! 24-frame campfire header banner tuned for GitHub Dark (`#0d1117`) and GitHub Light (`#ffffff`).
 
 #![forbid(unsafe_code)]
 
@@ -85,7 +88,7 @@ pub struct GenerateRequest {
     pub themes: ThemeSelection,
     /// Image format(s) to render.
     pub formats: FormatSelection,
-    /// Nearest-neighbor integer upscale factor (`1..=4`).
+    /// Nearest-neighbor integer upscale factor (`1..=4`; default `3` = `840x312`).
     pub scale: u8,
     /// Destination directory where generated files are written.
     pub output_dir: PathBuf,
@@ -196,8 +199,8 @@ pub fn generate_assets(request: &GenerateRequest) -> Result<GenerateReport> {
     Ok(GenerateReport { world, artifacts })
 }
 
-/// Writes a standalone, zero-JavaScript `preview.html` comparing dark (`#0d1117`) and light
-/// (`#ffffff`) rendered outputs side by side.
+/// Writes a standalone, zero-JavaScript `preview.html` showcasing the panoramic `280x104`
+/// (`840x312` at `3x`) dark (`#0d1117`) and light (`#ffffff`) header banners.
 ///
 /// Relative `<img src>` paths are computed from `output_path`'s parent directory when possible,
 /// falling back to each artifact's filename.
@@ -243,17 +246,17 @@ fn validate_prefix(prefix: &str) -> Result<()> {
 const PREVIEW_CSS: &str = "\
     :root { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }\n\
     body { margin: 0; padding: 24px; background: #161b22; color: #e6edf3; }\n\
-    header { max-width: 1080px; margin: 0 auto 20px; }\n\
+    header { max-width: 900px; margin: 0 auto 20px; }\n\
     h1 { margin: 0 0 8px; font-size: 20px; }\n\
     .meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; }\n\
     .pill { background: #21262d; border: 1px solid #30363d; border-radius: 999px; padding: 3px 10px; }\n\
-    .grid { max-width: 1080px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 20px; }\n\
+    .grid { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }\n\
     .panel { border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }\n\
     .panel-dark { background: #0d1117; color: #e6edf3; border: 1px solid #30363d; }\n\
     .panel-light { background: #ffffff; color: #1f2328; border: 1px solid #d0d7de; }\n\
     .panel h2 { margin: 0; font-size: 15px; display: flex; justify-content: space-between; }\n\
-    .card { display: flex; flex-direction: column; align-items: center; gap: 8px; }\n\
-    .card img { image-rendering: pixelated; width: 480px; max-width: 100%; height: auto; display: block; }\n\
+    .card { margin: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; }\n\
+    .card img { image-rendering: pixelated; width: 100%; max-width: 860px; height: auto; display: block; }\n\
     .caption { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; opacity: 0.8; }\n\
     .empty { font-size: 13px; opacity: 0.7; padding: 24px 0; text-align: center; }\n";
 
@@ -512,5 +515,12 @@ mod tests {
             escape_html("<script>\"a\" & 'b'</script>"),
             "&lt;script&gt;&quot;a&quot; &amp; &#39;b&#39;&lt;/script&gt;"
         );
+    }
+
+    #[test]
+    fn preview_css_styles_widescreen_pixelated_banners() {
+        assert!(PREVIEW_CSS.contains("max-width: 860px"));
+        assert!(PREVIEW_CSS.contains("width: 100%"));
+        assert!(PREVIEW_CSS.contains("image-rendering: pixelated"));
     }
 }

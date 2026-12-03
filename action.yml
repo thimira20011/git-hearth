@@ -35,7 +35,7 @@ inputs:
     required: false
     default: "auto"
   scale:
-    description: "Nearest-neighbor upscale factor (1..4; 3 = 480x288)"
+    description: "Nearest-neighbor upscale factor (1..4; 3 = 840x312)"
     required: false
     default: "3"
   hud:
@@ -232,8 +232,8 @@ runs:
         [ -f "$LIGHT_GIF" ] && echo "light_gif=${LIGHT_GIF}" >> "$GITHUB_OUTPUT" || echo "light_gif=" >> "$GITHUB_OUTPUT"
         [ -f "$LIGHT_PNG" ] && echo "light_png=${LIGHT_PNG}" >> "$GITHUB_OUTPUT" || echo "light_png=" >> "$GITHUB_OUTPUT"
 
-        WIDTH=$((160 * HEARTH_SCALE))
-        HEIGHT=$((96 * HEARTH_SCALE))
+        WIDTH=$((280 * HEARTH_SCALE))
+        HEIGHT=$((104 * HEARTH_SCALE))
 
         {
           echo "## git-hearth Render Summary"

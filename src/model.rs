@@ -10,17 +10,17 @@ use serde::{Deserialize, Serialize};
 use crate::error::{HearthError, Result};
 use crate::rng::seed_from_username;
 
-/// Native canvas width in pixels.
-pub const NATIVE_WIDTH: u16 = 160;
-/// Native canvas height in pixels.
-pub const NATIVE_HEIGHT: u16 = 96;
+/// Native panoramic canvas width in pixels.
+pub const NATIVE_WIDTH: u16 = 280;
+/// Native panoramic canvas height in pixels.
+pub const NATIVE_HEIGHT: u16 = 104;
 /// Number of frames in a full seamless animation cycle.
-pub const FRAME_COUNT: usize = 36;
-/// GIF frame delay in centiseconds (9 cs = 90 ms ~ 11.1 FPS, 3.24s loop).
-pub const FRAME_DELAY_CS: u16 = 9;
+pub const FRAME_COUNT: usize = 24;
+/// GIF frame delay in centiseconds (10 cs = 100 ms = 10 FPS, 2.40s seamless loop).
+pub const FRAME_DELAY_CS: u16 = 10;
 /// Default frame index exported for static PNG output.
-pub const STATIC_HERO_FRAME: usize = 6;
-/// Default integer nearest-neighbor upscale factor (`480x288`).
+pub const STATIC_HERO_FRAME: usize = 4;
+/// Default integer nearest-neighbor upscale factor (`840x312`).
 pub const DEFAULT_SCALE: u8 = 3;
 
 /// Pure-std calendar date (Gregorian) with zero external date-crate coupling.
@@ -1048,6 +1048,18 @@ mod tests {
             total_stars: 350,
             languages,
         }
+    }
+
+    #[test]
+    fn panoramic_canvas_constants_match_v02_spec() {
+        assert_eq!(NATIVE_WIDTH, 280);
+        assert_eq!(NATIVE_HEIGHT, 104);
+        assert_eq!(FRAME_COUNT, 24);
+        assert_eq!(FRAME_DELAY_CS, 10);
+        assert_eq!(STATIC_HERO_FRAME, 4);
+        assert_eq!(DEFAULT_SCALE, 3);
+        assert_eq!(u32::from(NATIVE_WIDTH) * u32::from(DEFAULT_SCALE), 840);
+        assert_eq!(u32::from(NATIVE_HEIGHT) * u32::from(DEFAULT_SCALE), 312);
     }
 
     #[test]

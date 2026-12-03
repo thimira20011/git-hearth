@@ -674,21 +674,22 @@ mod tests {
 
     #[test]
     fn radial_firelight_warms_ground_and_skips_fire_tag() {
-        let mut canvas = Canvas::new(40, 30);
+        let mut canvas = Canvas::new(280, 104);
         let ground = Rgba8::from_hex(0x18_29_27);
         let flame = Rgba8::from_hex(0xFF_FC_E0);
         canvas.clear(ground);
-        canvas.set(20, 15, flame, LayerTag::Fire);
+        canvas.set(140, 77, flame, LayerTag::Fire);
 
-        canvas.apply_radial_firelight(20, 15, 14.0, 1.5, 5, 12);
+        canvas.apply_radial_firelight(140, 77, 64.0, 1.5, 5, 64);
 
         // Fire pixel itself must remain unchanged.
-        assert_eq!(canvas.get(20, 15), Some(flame));
+        assert_eq!(canvas.get(140, 77), Some(flame));
         // Adjacent ground pixel must be strongly warmed.
-        let near = canvas.get(22, 15).expect("near pixel");
+        let near = canvas.get(144, 77).expect("near pixel");
         assert!(near.r > ground.r + 80);
         // Distant corner pixel outside radius must remain unchanged.
         assert_eq!(canvas.get(0, 0), Some(ground));
+        assert_eq!(canvas.get(279, 103), Some(ground));
     }
 
     #[test]
@@ -712,8 +713,8 @@ mod tests {
     }
 
     #[test]
-    fn rounded_frame_matches_exact_corner_cutout_mask_on_160x96() {
-        let mut canvas = Canvas::new(160, 96);
+    fn rounded_frame_matches_exact_corner_cutout_mask_on_280x104() {
+        let mut canvas = Canvas::new(280, 104);
         let fill = Rgba8::from_hex(0x18_29_27);
         let outer = Rgba8::from_hex(0x1C_23_33);
         let highlight = Rgba8::from_hex(0x38_47_66);
@@ -739,10 +740,10 @@ mod tests {
             (1, 1),
             (0, 2),
             (0, 3),
-            (159, 0),
-            (156, 0),
-            (159, 95),
-            (0, 95),
+            (279, 0),
+            (276, 0),
+            (279, 103),
+            (0, 103),
         ] {
             assert_eq!(canvas.get(px, py), Some(Rgba8::TRANSPARENT));
         }
@@ -755,17 +756,17 @@ mod tests {
             (1, 2),
             (1, 3),
             (0, 4),
-            (155, 0),
-            (158, 92),
+            (275, 0),
+            (278, 100),
         ] {
             assert_eq!(canvas.get(px, py), Some(outer));
         }
 
         // Top inner bevel pixel must be subtly highlighted while bottom-right interior is untouched.
-        let top_inner = canvas.get(80, 1).expect("top inner pixel");
+        let top_inner = canvas.get(140, 1).expect("top inner pixel");
         assert_eq!(top_inner, fill.lerp(highlight, 64));
-        assert_eq!(canvas.get(80, 94), Some(fill));
-        assert_eq!(canvas.get(158, 48), Some(fill));
+        assert_eq!(canvas.get(140, 102), Some(fill));
+        assert_eq!(canvas.get(278, 52), Some(fill));
     }
 
     #[test]

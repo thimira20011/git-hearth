@@ -80,7 +80,7 @@ struct GenerateArgs {
     #[arg(long, value_name = "YYYY-MM-DD")]
     date: Option<SimpleDate>,
 
-    /// Nearest-neighbor integer upscale factor (`1..=4`; `3` = 480x288).
+    /// Nearest-neighbor integer upscale factor (`1..=4`; `3` = 840x312).
     #[arg(
         long,
         default_value_t = DEFAULT_SCALE,

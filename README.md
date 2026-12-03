@@ -6,13 +6,13 @@
 
 **A deterministic, pure-Rust 16-bit Pixel Retro RPG Campfire generator for GitHub Profile READMEs.**
 
-Every GitHub account gets a unique, seamlessly looping pixel-art campfire diorama seeded by username and shaped by real contribution history, programming languages, streaks, stars, account age, and calendar seasons — tuned natively for both **GitHub Dark (`#0d1117`)** and **GitHub Light (`#ffffff`)**.
+Every GitHub account gets a unique, seamlessly looping panoramic pixel-art campfire header banner seeded by username and shaped by real contribution history, programming languages, streaks, stars, account age, and calendar seasons — tuned natively for both **GitHub Dark (`#0d1117`)** and **GitHub Light (`#ffffff`)**.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./hearth/hearth-dark.gif" />
     <source media="(prefers-color-scheme: light)" srcset="./hearth/hearth-light.gif" />
-    <img alt="GitHub RPG Campfire by git-hearth" src="./hearth/hearth-dark.gif" width="480" />
+    <img alt="GitHub RPG Campfire by git-hearth" src="./hearth/hearth-dark.gif" width="100%" />
   </picture>
 </p>
 
@@ -20,7 +20,7 @@ Every GitHub account gets a unique, seamlessly looping pixel-art campfire dioram
 
 ## Features
 
-- **7 Language-Derived RPG Hero Classes + Animated Pets:** Your top programming language chooses an animated 16×20 hero and 12×10 companion beside the fire, while your secondary language dyes your fluttering guild banner trim and scarf.
+- **7 Language-Derived RPG Hero Classes + Animated Pets:** Your top programming language chooses an animated `24×30` hero and `18×15` companion beside the fire, while your secondary language dyes your fluttering guild banner trim and scarf.
 - **5 Dynamic Biomes × 4 Seasons:** Automatic biome selection from your language family (`Forest Clearing`, `Pine Snow`, `Autumn Woods`, `Arcane Ruins`, `Coastal Cliff`) blended with meteorological seasons (`Spring`, `Summer`, `Autumn`, `Winter`) — or override any of them manually.
 - **Dual Native-Blending Themes:**
   - **Dark (`hearth-dark.gif` / `.png`):** Starry night dome with 4×4 Bayer dithering, quantized 6-step radial firelight, directional silhouette rim-lighting, twinkling stars, fireflies, shooting stars, and aurora borealis on `#0d1117`.
@@ -29,7 +29,7 @@ Every GitHub account gets a unique, seamlessly looping pixel-art campfire dioram
   - **Contribution Volume:** Evolves your flame through 5 tiers (`Ember` → `Camp` → `Hearth` → `Blaze` → `Eternal`) and camp shelter through 4 tiers (`Bedroll` → `Pup Tent` → `Adventurer Tent` → `Guild Pavilion`), unlocking a steaming cooking tripod, treasure chest, and class weapon rack.
   - **Streaks & Stars:** Active and longest streaks unlock glowing runestones, shooting stars, and soft/vivid aurora curtains; starred repositories add golden relic glints and constellations.
   - **Account Age & Inactivity Story:** Veteran accounts earn wrought-iron lantern posts and carved runestones; long coding breaks add a poetic mossy mushroom log and a peaceful seated resting pose by banked coals.
-- **Pure Rust, Deterministic & Compact:** Zero `unsafe`, zero C/OpenSSL dependencies, `160×96` native pixel art upscaled `3×` nearest-neighbor to `480×288`, seamless 36-frame (`3.24s`) GIF89a with shared global palette and dirty-rect delta compression (`< 400 KB` budget).
+- **Pure Rust, Deterministic & Compact:** Zero `unsafe`, zero C/OpenSSL dependencies, panoramic `280×104` native pixel art upscaled `3×` nearest-neighbor to `840×312`, seamless 24-frame (`2.40s` at 10 FPS) GIF89a with shared global palette and dirty-rect delta compression (`< 900 KB` budget).
 
 ### RPG Classes & Companion Pets
 
@@ -47,14 +47,16 @@ Every GitHub account gets a unique, seamlessly looping pixel-art campfire dioram
 
 ## Add to Your GitHub Profile README
 
-### 1. Embed Dual-Theme Campfire in `README.md`
+### 1. Embed Full-Width Dual-Theme Header Banner in `README.md`
+
+Place this `<picture>` snippet at the top of your GitHub Profile `README.md` so the panoramic `840×312` campfire spans the full README width and switches seamlessly between Dark and Light themes:
 
 ```html
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./hearth/hearth-dark.gif" />
     <source media="(prefers-color-scheme: light)" srcset="./hearth/hearth-light.gif" />
-    <img alt="GitHub RPG Campfire by git-hearth" src="./hearth/hearth-dark.gif" width="480" />
+    <img alt="GitHub RPG Campfire by git-hearth" src="./hearth/hearth-dark.gif" width="100%" />
   </picture>
 </p>
 ```
@@ -88,7 +90,7 @@ jobs:
       contents: read
     steps:
       - name: Generate campfire assets
-        uses: thimira20011/git-hearth@v0.1.0
+        uses: thimira20011/git-hearth@v0.2.0
         with:
           username: ${{ github.repository_owner }}
           github_token: ${{ github.token }}
@@ -175,7 +177,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: thimira20011/git-hearth@v0.1.0
+      - uses: thimira20011/git-hearth@v0.2.0
         with:
           theme: both
           format: both
@@ -194,7 +196,7 @@ jobs:
 | `biome` | `auto` | `auto`, `forest-clearing`, `pine-snow`, `autumn-woods`, `arcane-ruins`, `coastal-cliff` |
 | `season` | `auto` | `auto`, `spring`, `summer`, `autumn`, `winter` |
 | `hero_class` | `auto` | `auto`, `forge-knight`, `arcane-mage`, `shadow-ranger`, `sky-artificer`, `iron-paladin`, `guild-cleric`, `wandering-bard` |
-| `scale` | `3` | Nearest-neighbor upscale factor (`1..4`; `3` = `480×288`) |
+| `scale` | `3` | Nearest-neighbor upscale factor (`1..4`; `3` = `840×312`) |
 | `hud` | `false` | Draw subtle `3×5` pixel RPG nameplate badge |
 | `no_frame` | `false` | Disable rounded transparent corner mask and 1px border |
 | `output_dir` | `hearth` | Destination folder inside the repository |
@@ -220,7 +222,7 @@ List offline showcase presets:
 git-hearth presets
 ```
 
-Render an offline mock scene with a side-by-side Dark/Light HTML preview:
+Render an offline mock scene with a Dark/Light HTML preview:
 
 ```bash
 git-hearth generate \
@@ -257,7 +259,7 @@ GITHUB_TOKEN=ghp_your_token git-hearth generate \
 | `--class <CLASS>` | `auto` | Override hero class & companion pet |
 | `--mock <PRESET>` | `None` | Offline preset (`rust-veteran`, `python-mage`, `js-ranger`, `go-artificer`, `cpp-paladin`, `java-cleric`, `newcomer`, `dormant-bard`, `eternal-legend`) |
 | `--date <YYYY-MM-DD>` | today (UTC) | Explicit reference date for deterministic CI/snapshots |
-| `--scale <N>` | `3` | Nearest-neighbor upscale factor (`1..=4`) |
+| `--scale <N>` | `3` | Nearest-neighbor upscale factor (`1..=4`; `3` = `840×312`) |
 | `--hud` | `false` | Enable `3×5` retro RPG nameplate in bottom-left corner |
 | `--no-frame` | `false` | Disable rounded transparent corners and diorama border |
 | `-o, --output-dir <DIR>` | `.` | Destination directory |

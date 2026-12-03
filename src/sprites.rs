@@ -1,8 +1,53 @@
-//! Compile-time 16-bit pixel sprites (heroes, pets, shelters, props, and `3x5` bitmap font).
+//! Compile-time 16-bit pixel sprites (`24x30` heroes, `18x15` pets, shelters, props, and `3x5` font).
 
 use crate::canvas::{Canvas, LayerTag};
-use crate::model::{CampTier, HeroClass, PetKind};
+use crate::model::{CampTier, FRAME_COUNT, HeroClass, PetKind};
 use crate::palette::{ClassPalette, PetPalette, Rgba8, ScenePalette};
+
+/// Native pixel width of every hero sprite grid.
+const HERO_W: usize = 24;
+/// Native pixel height of every hero sprite grid.
+const HERO_H: usize = 30;
+/// Row boundary dividing the breathing upper torso/head (`0..20`) from grounded legs (`20..30`).
+const HERO_UPPER_ROWS: usize = 20;
+
+/// Native pixel width of every companion pet sprite grid.
+const PET_W: usize = 18;
+/// Native pixel height of every companion pet sprite grid.
+const PET_H: usize = 15;
+
+/// Compile-time invariant ensuring every ASCII sprite row matches its exact expected width.
+const fn assert_grid_width<const H: usize>(rows: &[&str; H], expected_w: usize) {
+    let mut idx = 0;
+    while idx < H {
+        assert!(rows[idx].len() == expected_w);
+        idx += 1;
+    }
+}
+
+const _: () = {
+    assert_grid_width(&HERO_FORGE_KNIGHT, HERO_W);
+    assert_grid_width(&HERO_ARCANE_MAGE, HERO_W);
+    assert_grid_width(&HERO_SHADOW_RANGER, HERO_W);
+    assert_grid_width(&HERO_SKY_ARTIFICER, HERO_W);
+    assert_grid_width(&HERO_IRON_PALADIN, HERO_W);
+    assert_grid_width(&HERO_GUILD_CLERIC, HERO_W);
+    assert_grid_width(&HERO_WANDERING_BARD, HERO_W);
+    assert_grid_width(&PET_FERRIS_A, PET_W);
+    assert_grid_width(&PET_FERRIS_B, PET_W);
+    assert_grid_width(&PET_OWL_A, PET_W);
+    assert_grid_width(&PET_OWL_B, PET_W);
+    assert_grid_width(&PET_FOX_A, PET_W);
+    assert_grid_width(&PET_FOX_B, PET_W);
+    assert_grid_width(&PET_GOPHER_A, PET_W);
+    assert_grid_width(&PET_GOPHER_B, PET_W);
+    assert_grid_width(&PET_WOLF_A, PET_W);
+    assert_grid_width(&PET_WOLF_B, PET_W);
+    assert_grid_width(&PET_FALCON_A, PET_W);
+    assert_grid_width(&PET_FALCON_B, PET_W);
+    assert_grid_width(&PET_CAT_A, PET_W);
+    assert_grid_width(&PET_CAT_B, PET_W);
+};
 
 /// Blits a compact ASCII sprite grid onto `canvas` at top-left `(origin_x, origin_y)`.
 fn blit_grid<F>(
@@ -44,13 +89,26 @@ fn resolve_hero_glyph(
         b'm' => Some(palette.primary_mid),
         b'l' => Some(palette.primary_light),
         b't' => Some(palette.trim),
+        b'T' => Some(palette.outline.lerp(palette.trim, 145)),
         b'g' => Some(palette.metal),
+        b'G' => Some(palette.outline.lerp(palette.metal, 128)),
         b'x' => Some(palette.detail),
+        b'X' => Some(palette.detail.lerp(Rgba8::rgb(255, 255, 248), 160)),
         b'c' => Some(scarf_accent),
+        b'C' => Some(palette.outline.lerp(scarf_accent, 150)),
+        b'h' => Some(Rgba8::rgb(96, 58, 38)),
+        b'u' => Some(Rgba8::rgb(156, 104, 62)),
+        b'w' => Some(Rgba8::rgb(246, 243, 236)),
+        b'f' => Some(Rgba8::rgb(255, 224, 112)),
         b'e' => Some(if blinking {
             palette.skin_shadow
         } else {
             palette.outline
+        }),
+        b'i' => Some(if blinking {
+            palette.skin
+        } else {
+            Rgba8::rgb(246, 244, 240)
         }),
         b'b' => Some(palette.outline.lerp(palette.primary_dark, 96)),
         _ => None,
@@ -66,190 +124,269 @@ fn resolve_pet_glyph(glyph: u8, palette: &PetPalette, blinking: bool) -> Option<
         b'm' => Some(palette.body_mid),
         b'l' => Some(palette.body_light),
         b'a' => Some(palette.accent),
+        b'w' => Some(Rgba8::rgb(252, 249, 242)),
+        b'p' => Some(Rgba8::rgb(236, 140, 144)),
+        b'u' => Some(Rgba8::rgb(118, 78, 52)),
+        b'U' => Some(Rgba8::rgb(68, 44, 34)),
         b'e' => Some(if blinking {
             palette.body_dark
         } else {
             palette.eye
+        }),
+        b'E' => Some(if blinking {
+            palette.body_dark
+        } else {
+            Rgba8::rgb(252, 250, 242)
         }),
         _ => None,
     }
 }
 
 // ============================================================================
-// 16x20 HERO SPRITES (Facing RIGHT toward the campfire)
-// Upper body rows 0..13 breathe gently (+1px on exhale); lower legs 13..20 stay grounded.
+// 24x30 HERO SPRITES (Facing RIGHT toward the campfire)
+// Upper body rows 0..20 breathe gently (+1px on exhale); lower legs 20..30 stay grounded.
 // ============================================================================
 
-/// Rust — Forge Knight: horned copper-iron helm, heavy pauldrons, glowing forge hammer.
-const HERO_FORGE_KNIGHT: [&str; 20] = [
-    "....oo...oo.....",
-    "...otgoootgo....",
-    "....ogggllgo....",
-    "....ogmxxggo....",
-    "....oggggggo....",
-    ".....oooooo.....",
-    "...ooodmmlloo...",
-    "..odmmdmmllgooo.",
-    "..odmmdccclgoxxo",
-    ".odmmmdmmllgoxxo",
-    ".oddmmdmttlgooo.",
-    ".oddmmdmmllgog..",
-    "..oodddmmlloog..",
-    "....oddmttloog..",
-    "....odmd.dloog..",
-    "....odmo.dloog..",
-    "....obbo.bboog..",
-    "....obbo.bboog..",
-    "...oobbo.obboo..",
-    "....ooo...ooo...",
+/// Rust — Forge Knight: horned copper-steel helm, glowing visor, heavy pauldrons, forge hammer.
+const HERO_FORGE_KNIGHT: [&str; HERO_H] = [
+    "....oo..........oo......",
+    "...owgo..oooo..ogwo.....",
+    "...oggooomllmoooggo.....",
+    "....oogdmmllmmtgoo......",
+    ".....odmmmllmmtdo.......",
+    ".....ogGoooooooGo.ooooo.",
+    ".....ogGoxxffxoGoogGggGo",
+    ".....ogGoxxxxxoGoogtffgo",
+    "......ooGGGGGGoo.ogtffgo",
+    "....ooooccccccoooogGggGo",
+    "...odmloCCCCCCmlo.ooooo.",
+    "..odmllodmmllmmllo.oho..",
+    "..odmllodmmttmmllo.ouo..",
+    ".ooddmmoodmffmmlloooho..",
+    ".ooddmmoodmttmmllggGuo..",
+    ".odddmmoodmmmllmlggGho..",
+    ".odddmmooccccccllooouo..",
+    ".odddmmoogGffGGgoo.oho..",
+    "..oodmmo.odmllmdo..ouo..",
+    "..ooddmo.odmllmdo..oho..",
+    "...oodo.odmmllmdo..ouo..",
+    "....oo.oGgo..oGgo..oho..",
+    ".......oGgo..oGgo..ouo..",
+    ".......oglo..oglo..oho..",
+    ".......oGgo..oGgo..ouo..",
+    ".......oGgo..oGgo..oho..",
+    "......oGGgo..oGGgo.ouo..",
+    "......obggo..obggo.oho..",
+    "......obggo..obggo.ogo..",
+    ".......oooo...oooo.ooo..",
 ];
 
-/// Python — Arcane Mage: pointed star-banded wizard hat, cobalt robe, glowing crystal staff.
-const HERO_ARCANE_MAGE: [&str; 20] = [
-    "................",
-    "......ooo.......",
-    ".....odmlo......",
-    "....odmmllo.....",
-    "...oootttloo....",
-    "..ooooooooooo...",
-    "....okksseo.oxo.",
-    "....okksssooxxxo",
-    ".....occcco.oxo.",
-    "...oodmmlloo.og.",
-    "..odmmdmmllo.og.",
-    "..odmmdmttlo.og.",
-    ".odmmmdmmllo.og.",
-    ".oddmmdmmllo.og.",
-    "..oodddmmllo.og.",
-    "...odmmmttlo.og.",
-    "...odmmmmllo.og.",
-    "...odmmmmllo.og.",
-    "...oobboobbo.og.",
-    "...oo.....oo.oo.",
+/// Python — Arcane Mage: tall crooked wide-brimmed wizard hat, sage beard, starry robes, orb staff.
+const HERO_ARCANE_MAGE: [&str; HERO_H] = [
+    ".......ooo..............",
+    "......odmlo.............",
+    ".....odmmllo............",
+    ".....odmmmllo......ooo..",
+    "......odmmlllo....oxXxo.",
+    ".....odmmtmmllo..oxXfXxo",
+    "....ootttftttloo.oxXwXxo",
+    "..oooodmmllmmlloo.oxXxo.",
+    ".oooooooooooooooo.oohoo.",
+    ".....ohksieseso....oho..",
+    ".....ohkssessso....ouo..",
+    "......ohwwwwwo.....oho..",
+    "......oocwwwcco....ouo..",
+    "....ooodmcccmloo..ooho..",
+    "...odmmdmmllmmlooosuuo..",
+    "..odmmmdmmttmmllooshho..",
+    "..odmmmdmmllmmlo...ouo..",
+    ".odddmmdmmllmmlo...oho..",
+    ".odddmmocccccclo...ouo..",
+    ".odddmmodmffmmlo...oho..",
+    "..oodmmodmmllmlo...ouo..",
+    "...odmmmdmmtlmlo...oho..",
+    "...odmmmdmmllmlo...ouo..",
+    "...odmmmdmmllmlo...oho..",
+    "...odmttdmmllmlo...ouo..",
+    "...odmmmdmmllmlo...oho..",
+    "...odtttftttttlo...ouo..",
+    "...oodmmmmmmmllo...oho..",
+    "....oobbo..obboo...ouo..",
+    ".....ooo....ooo....ooo..",
 ];
 
-/// JS/TS — Shadow Ranger: forest hood, fluttering accent scarf, quiver, recurve bow.
-const HERO_SHADOW_RANGER: [&str; 20] = [
-    "................",
-    ".....ooooo......",
-    "....odmmllo.....",
-    "...odmmmmllo....",
-    "...odkksseo.oo..",
-    "...odkkssso..oo.",
-    "..ooccccccoo..og",
-    ".occoodmmlloo..g",
-    "..oooddmmllgo..g",
-    "..odmmdmttlgo..g",
-    ".odmmmdmmllgo..g",
-    ".oddmmdccclgo..g",
-    "..oodddmmllo..og",
-    "....odmttlo..oo.",
-    "....odmd.dlo.oo.",
-    "....odmo.dlo....",
-    "....obbo.bbo....",
-    "....obbo.bbo....",
-    "...oobbo.obbo...",
-    "....ooo...oo....",
+/// JS/TS — Shadow Ranger: swept woodland hood, arrow quiver, accent scarf, tall recurve longbow.
+const HERO_SHADOW_RANGER: [&str; HERO_H] = [
+    "........................",
+    "......ooooo.............",
+    "....oodmmlloo...........",
+    "...odmmmmmmllo..........",
+    "..odmmdmmmmlllo..ooo....",
+    ".owwooodmmllmlo.oghuo...",
+    ".owtooohksieseso.g.ouo..",
+    "..ohuoodkssessso.g..ouo.",
+    "..ohuuodkssssso..g..oho.",
+    "...ohuooocccccoo.g..ouo.",
+    "..oCCooodCCCCCoo.g..oho.",
+    ".ocCoodmmhllmmlo.g..ouo.",
+    "..ooodmmdmhllmlo.g..oho.",
+    "..odmmmdmmhllmloog..ouo.",
+    ".odmmmddmmllhmllmwuushgo",
+    ".odddmmdmmllmmlo.g..oho.",
+    "..oodmmoocccccoo.g..ouo.",
+    "...oodmoohhthhho.g..oho.",
+    "....ooodmmdmllmo.g..ouo.",
+    "......odmmdmllmo.g.ouo..",
+    "......odmmo.ommo.g.oho..",
+    "......odmo..ommo.gohuo..",
+    "......odmo..ommo..ooo...",
+    "......ohho..ohho........",
+    "......ohuo..ohuo........",
+    "......obbo..obbo........",
+    "......obbo..obbo........",
+    ".....oobbo..obboo.......",
+    ".....obboo..obboo.......",
+    "......ooo....ooo........",
 ];
 
-/// Go — Sky Artificer: brass aviator goggles, collared sky-coat, brass wrench.
-const HERO_SKY_ARTIFICER: [&str; 20] = [
-    "................",
-    ".....ooooo......",
-    "....odmmllo.....",
-    "...ootxoxtoo....",
-    "...oodkksseo....",
-    "....okkssso..oo.",
-    ".....occcco.otto",
-    "...oodmmlloo.oto",
-    "..odmmdmmlloo.to",
-    "..odmmdmttllo.to",
-    ".odmmmdmmlloo.to",
-    ".oddmmdmmllo..to",
-    "..oodddmttlo..to",
-    "....odmmllo...oo",
-    "....odmd.dlo....",
-    "....odmo.dlo....",
-    "....obbo.bbo....",
-    "....obbo.bbo....",
-    "...oobbo.obbo...",
-    "....ooo...oo....",
+/// Go — Sky Artificer: cyan aviator goggles, collared teal coat, bandolier, brass wrench & compass.
+const HERO_SKY_ARTIFICER: [&str; HERO_H] = [
+    "........................",
+    "......oo.ooo............",
+    ".....ohhuuhhoo..........",
+    "....ohhhhuuhhho.........",
+    "....ootttotttto.........",
+    "...ohtxXtotxXto.........",
+    "....ootttotttto..oo..oo.",
+    ".....ohksieseso.otTootTo",
+    ".....ohkssessso.otT..tTo",
+    "......okssssso...otttto.",
+    ".....ooccccccoo...otTo..",
+    "...ooodCCCCCCdoo..otTo..",
+    "..odmmdmhllmmlloo.otTo..",
+    "..odmmdmmhllmmllooofto..",
+    ".odmmmdmmmhllmmlssstto..",
+    ".odmmmdmmllhmmlosssTto..",
+    ".odddmmdmmffmmlo..otTo..",
+    "..oodmmoohhthhho..otTo..",
+    "..oodmmodmmffmlo..otTo..",
+    "...oodmodmmllmlo.ootToo.",
+    "....ooodmmo.ommo.otxXto.",
+    "......odmo..ommo.ootToo.",
+    "......odmo..ommo...oo...",
+    "......odmo..ommo........",
+    "......ohho..ohho........",
+    "......ohuo..ohuo........",
+    "......obbo..obbo........",
+    ".....oobbo..obboo.......",
+    ".....obboo..obboo.......",
+    "......ooo....ooo........",
 ];
 
-/// C/C++ — Iron Paladin: plumed steel greathelm, crimson tabard, kite shield.
-const HERO_IRON_PALADIN: [&str; 20] = [
-    "................",
-    ".....ootto......",
-    "....ottttoo.....",
-    "....ogggllgo....",
-    "....ogoooggo....",
-    "....oggggggo....",
-    ".....oooooo.....",
-    "...oogmmllgoo...",
-    "..odmgdttlgogoo.",
-    "..odmgdttlgogllo",
-    ".odmmgdccclgogto",
-    ".odmmgdttlgogllo",
-    ".oddmmdttlgogllo",
-    "..oodddmmlloglo.",
-    "....ogmd.glgoo..",
-    "....ogmo.glo....",
-    "....obbo.bbo....",
-    "....obbo.bbo....",
-    "...oobbo.obbo...",
-    "....ooo...oo....",
+/// C/C++ — Iron Paladin: crimson-plumed steel greathelm, tabard, gleaming sword & kite shield.
+const HERO_IRON_PALADIN: [&str; HERO_H] = [
+    ".....ooooo..............",
+    "...ootttttto.......o....",
+    "..otTTtttTto......oxo...",
+    "..oTToogxxgoo....ogxo...",
+    "...ooogGxxxgGo...ogxo...",
+    ".....ogGoooogGo..ogxo...",
+    ".....ogGxoxxgGo..ogxo...",
+    ".....ogGxoxxgGo..ogxo...",
+    "......ogGxxgGo...ogxo...",
+    ".....ooGGGGGGoo.ooffoo..",
+    "...oogxxmttmxxgooottoo..",
+    "..ocCogmttftmggoogxxxxgo",
+    "..ocCogmttftmggogxttftxo",
+    ".ocCCogmttftmggogxttftxo",
+    ".ocCCogmffffmggogxffffxo",
+    ".oCCCogmttftmggogxttftxo",
+    ".oCCCogmttftmggogxttftxo",
+    "..oCCoGggffggGgo.oxttxo.",
+    "..ooCo.omttftmo..oxftxo.",
+    "...oo..omttftmo...oxxo..",
+    ".......ogttftgo....oo...",
+    ".......oGgo.oGgo........",
+    ".......ogxo.ogxo........",
+    ".......oGgo.oGgo........",
+    ".......oGgo.oGgo........",
+    ".......ogxo.ogxo........",
+    "......oGGgo.oGGgo.......",
+    "......obggo.obggo.......",
+    "......obggo.obggo.......",
+    ".......ooo...ooo........",
 ];
 
-/// Java/Kotlin — Guild Cleric: hooded circlet mantle, embroidered stole, sunlit lantern-mace.
-const HERO_GUILD_CLERIC: [&str; 20] = [
-    "................",
-    "................",
-    ".....ooooo......",
-    "....odttllo.....",
-    "...odmmmmllo....",
-    "...odkksseo.....",
-    "...odkkssso.ooo.",
-    ".....occccootxxo",
-    "...oodmmllootxxo",
-    "..odmmdmttloooo.",
-    "..odmmdmctlo.og.",
-    ".odmmmdmctlo.og.",
-    ".oddmmdmttlo.og.",
-    "..oodddmmllo.og.",
-    "...odmmmttlo.og.",
-    "...odmmmmllo.og.",
-    "...odmmmmllo.og.",
-    "...odmmttllo.og.",
-    "...oobboobbo.og.",
-    "...ooo...ooo.oo.",
+/// Java/Kotlin — Guild Cleric: hooded violet-and-gold mantle, serene face, glowing sun-mace.
+const HERO_GUILD_CLERIC: [&str; HERO_H] = [
+    "........................",
+    "......oooooo............",
+    "....oodmmllloo..........",
+    "...odmmtfftmmlo.....o...",
+    "...odmmllmmlllo....oxo..",
+    "..odmmoossssooo..ootxtoo",
+    "..odmmohksieseso.oxfXfxo",
+    "..odmmohkssessso.oxXXXxo",
+    "..odmmo.oksssso..ootxtoo",
+    "...oodmoocccccoo...oxo..",
+    "...odmmdmCxtxCmlo..ogo..",
+    "..odmmmdmCxtxCmlo..oto..",
+    "..odmmmdmCxtxCmlo..ogo..",
+    ".odmmmmdmCxtxCmloo.oto..",
+    ".odmmmmdmCxfxCmlossggo..",
+    ".odddmmdmCxtxCmlossgto..",
+    ".odddmmdmCxtxCmlo..ogo..",
+    "..oodmmooccccccoo..oto..",
+    "..oodmmodmxfxmmlo..ogo..",
+    "...odmmdmCxtxCmlo..oto..",
+    "...odmmdmCxtxCmlo..ogo..",
+    "...odmmdmCxtxCmlo..oto..",
+    "...odmmdmCxtxCmlo..ogo..",
+    "...odmmdmCxtxCmlo..oto..",
+    "...odmmdmCxfxCmlo..ogo..",
+    "...odmmdmmllmmllo..oto..",
+    "...odtxxxfxxxxtlo..ogo..",
+    "...oodmmmmmmmmllo..oto..",
+    "....oobbo..obboo...ogo..",
+    ".....ooo....ooo....ooo..",
 ];
 
-/// Default/Other — Wandering Bard: feathered cap, traveler cloak, wooden lute.
-const HERO_WANDERING_BARD: [&str; 20] = [
-    "................",
-    "......ooo..oo...",
-    ".....odmlootto..",
-    "...oodmmmlloo...",
-    "...oodkksseo....",
-    "....okkssso.....",
-    ".....occcco.....",
-    "...oodmmlloo....",
-    "..odmmdmmlloo...",
-    "..odmmdmmxxtoo..",
-    ".odmmmdmxxtxlo..",
-    ".oddmmdmxxxloo..",
-    "..oodddmmxxoo...",
-    "....odmttllo....",
-    "....odmd.dlo....",
-    "....odmo.dlo....",
-    "....obbo.bbo....",
-    "....obbo.bbo....",
-    "...oobbo.obbo...",
-    "....ooo...oo....",
+/// Default/Other — Wandering Bard: feathered minstrel cap, emerald vest, pear-body wooden lute.
+const HERO_WANDERING_BARD: [&str; HERO_H] = [
+    "..............ooo.......",
+    ".............otfwwo.....",
+    "......oooo..otftoo......",
+    "....oodmmllootto........",
+    "...odmmmmmmllto.........",
+    "..ooodmmllmmlloo........",
+    "....ohhuuuhhhoo.........",
+    ".....ohksieseso.........",
+    ".....ohkssessso.........",
+    "......okssssso..........",
+    ".....ooccccccoo.....ooo.",
+    "...ooodCwwwwCdoo...ohto.",
+    "..odmmdmmllmmloo..ohuo..",
+    "..odmmdmmllmloo..osuo...",
+    ".odmmmdmmlllooo.ohuo....",
+    ".odmmmdmmlouxxuuuo......",
+    ".odddmmdmouxwoxxuo......",
+    ".odddmmdmouxxxswuo......",
+    "..oodmmdmouxxxxuo.......",
+    "...oodmmdmoooooo........",
+    "....ooodmmdmllmo........",
+    "......odmo..ommo........",
+    "......odmo..ommo........",
+    "......odmo..ommo........",
+    "......ohho..ohho........",
+    "......ohuo..ohuo........",
+    "......obbo..obbo........",
+    ".....oobbo..obboo.......",
+    ".....obboo..obboo.......",
+    "......ooo....ooo........",
 ];
 
-/// Returns the static `16x20` sprite grid for a [`HeroClass`].
-const fn hero_grid(hero_class: HeroClass) -> &'static [&'static str; 20] {
+/// Returns the static `24x30` sprite grid for a [`HeroClass`].
+const fn hero_grid(hero_class: HeroClass) -> &'static [&'static str; HERO_H] {
     match hero_class {
         HeroClass::ForgeKnight => &HERO_FORGE_KNIGHT,
         HeroClass::ArcaneMage => &HERO_ARCANE_MAGE,
@@ -261,11 +398,11 @@ const fn hero_grid(hero_class: HeroClass) -> &'static [&'static str; 20] {
     }
 }
 
-/// Draws the animated `16x20` hero sprite at top-left `(x, y)` facing right toward the fire.
+/// Draws the animated `24x30` hero sprite at top-left `(x, y)` facing right toward the fire.
 ///
-/// Breathing cycles smoothly with period `12` frames (3 breaths per `36`-frame loop),
-/// cape hem flutters gently, eyes blink naturally on frames `29..=30`, and when `resting`
-/// is `true` the hero settles calmly onto a camp rock beside the hearth.
+/// Breathing cycles smoothly with period `12` frames (2 breaths per `24`-frame loop),
+/// cape hem flutters gently on period `8`, eyes blink naturally on frame `19`, and when
+/// `resting` is `true` the hero settles calmly onto a camp rock beside the hearth.
 #[expect(
     clippy::too_many_arguments,
     reason = "matches public API contract in design_spec.md"
@@ -280,26 +417,31 @@ pub fn draw_hero(
     frame: usize,
     resting: bool,
 ) {
-    let f = frame % 36;
+    let f = frame % FRAME_COUNT;
     let breath_dy = i32::from((f % 12) >= 6);
-    let cape_shift = if (f % 12) < 6 { 0 } else { -1 };
-    let blinking = (f == 29 || f == 30)
-        && !matches!(hero_class, HeroClass::ForgeKnight | HeroClass::IronPaladin);
+    let cape_shift = if (f % 8) < 4 { 0 } else { -1 };
+    let blinking =
+        f == 19 && !matches!(hero_class, HeroClass::ForgeKnight | HeroClass::IronPaladin);
 
     let grid = hero_grid(hero_class);
 
     if resting {
-        // Seated peaceful silhouette: draw a small camp sitting stone beneath the hero
-        // and settle the upper torso lower with tucked legs facing the warm coals.
-        let seat_y = y + 14;
+        // Seated peaceful silhouette: draw a sturdy camp boulder beneath the hero
+        // and settle the upper torso lower with folded knees facing the warm coals.
+        let seat_y = y + 21;
         let rock_dark = palette.outline;
-        let rock_mid = palette.outline.lerp(palette.metal, 90);
-        canvas.fill_rect(x + 2, seat_y + 2, 10, 4, rock_mid, LayerTag::Prop);
-        canvas.fill_rect(x + 3, seat_y + 1, 8, 1, rock_dark, LayerTag::Prop);
-        canvas.fill_rect(x + 2, seat_y + 5, 10, 1, rock_dark, LayerTag::Prop);
+        let rock_mid = palette.outline.lerp(palette.metal, 96);
+        let rock_lit = palette.outline.lerp(palette.metal, 152);
+        canvas.fill_rect(x + 2, seat_y + 2, 14, 6, rock_mid, LayerTag::Prop);
+        canvas.fill_rect(x + 3, seat_y + 1, 12, 1, rock_lit, LayerTag::Prop);
+        canvas.fill_rect(x + 3, seat_y, 12, 1, rock_dark, LayerTag::Prop);
+        canvas.fill_rect(x + 2, seat_y + 8, 14, 1, rock_dark, LayerTag::Prop);
+        canvas.fill_rect(x + 1, seat_y + 2, 1, 6, rock_dark, LayerTag::Prop);
+        canvas.fill_rect(x + 16, seat_y + 2, 1, 6, rock_dark, LayerTag::Prop);
 
-        let rest_y = y + 2 + breath_dy;
-        for (row_idx, row) in grid.iter().take(13).enumerate() {
+        // Seated upper body lowered onto the rock
+        let rest_y = y + 4 + breath_dy;
+        for (row_idx, row) in grid.iter().take(HERO_UPPER_ROWS).enumerate() {
             let py = rest_y + row_idx as i32;
             for (col_idx, byte) in row.bytes().enumerate() {
                 if byte == b'.' || byte == b' ' {
@@ -310,32 +452,54 @@ pub fn draw_hero(
                 }
             }
         }
-        // Folded seated knees + boots resting forward toward fire
-        let knee_y = y + 15;
-        canvas.fill_rect(x + 5, knee_y, 7, 2, palette.primary_dark, LayerTag::Hero);
-        canvas.fill_rect(x + 6, knee_y, 5, 1, palette.primary_mid, LayerTag::Hero);
-        canvas.fill_rect(
-            x + 9,
-            knee_y + 2,
-            4,
-            2,
-            palette.outline.lerp(palette.primary_dark, 96),
+        // Folded seated knees + boots resting forward toward the hearth
+        let knee_y = y + 23;
+        let boot_col = palette.outline.lerp(palette.primary_dark, 96);
+        canvas.fill_rect(x + 7, knee_y, 10, 3, palette.primary_dark, LayerTag::Hero);
+        canvas.fill_rect(x + 8, knee_y, 8, 1, palette.primary_mid, LayerTag::Hero);
+        canvas.draw_line(
+            x + 7,
+            knee_y - 1,
+            x + 16,
+            knee_y - 1,
+            palette.outline,
             LayerTag::Hero,
         );
-        canvas.set(x + 12, knee_y + 3, palette.outline, LayerTag::Hero);
+        canvas.fill_rect(x + 13, knee_y + 3, 5, 3, boot_col, LayerTag::Hero);
+        canvas.draw_line(
+            x + 13,
+            knee_y + 6,
+            x + 18,
+            knee_y + 6,
+            palette.outline,
+            LayerTag::Hero,
+        );
+        canvas.set(x + 18, knee_y + 5, palette.outline, LayerTag::Hero);
         return;
     }
 
-    // Standing idle: lower legs stay grounded while upper torso & head breathe (+0/+1px).
-    for (row_idx, row) in grid.iter().enumerate() {
-        let is_upper = row_idx < 13;
-        let py = y + row_idx as i32 + if is_upper { breath_dy } else { 0 };
+    // Standing idle: draw grounded lower legs (20..30) first, then breathing upper body (0..20)
+    // on top so exhale (+1px) overlaps the waist seamlessly with zero pixel seam.
+    for (row_idx, row) in grid.iter().enumerate().skip(HERO_UPPER_ROWS) {
+        let py = y + row_idx as i32;
         for (col_idx, byte) in row.bytes().enumerate() {
             if byte == b'.' || byte == b' ' {
                 continue;
             }
-            // Subtle cape/scarf tail flutter on the trailing left edge (cols 0..=3, rows 6..=12)
-            let flutter_dx = if (6..=12).contains(&row_idx) && col_idx <= 3 {
+            if let Some(color) = resolve_hero_glyph(byte, palette, scarf_accent, blinking) {
+                canvas.set(x + col_idx as i32, py, color, LayerTag::Hero);
+            }
+        }
+    }
+
+    for (row_idx, row) in grid.iter().take(HERO_UPPER_ROWS).enumerate() {
+        let py = y + row_idx as i32 + breath_dy;
+        for (col_idx, byte) in row.bytes().enumerate() {
+            if byte == b'.' || byte == b' ' {
+                continue;
+            }
+            // Subtle trailing cape/scarf flutter on left edge (cols 0..=4, rows 10..=19)
+            let flutter_dx = if (10..=19).contains(&row_idx) && col_idx <= 4 {
                 cape_shift
             } else {
                 0
@@ -346,231 +510,321 @@ pub fn draw_hero(
         }
     }
 
-    // Subtle animated magic/forge sparkle on hero's signature item (period 9)
-    let pulse = (f % 9) < 4;
+    // Subtle animated magic/metal sparkle on hero's signature weapon (period 6, divides 24)
+    let pulse = (f % 6) < 3;
     if pulse {
         match hero_class {
             HeroClass::ArcaneMage => {
                 canvas.set(
-                    x + 13,
-                    y + 7 + breath_dy,
-                    Rgba8::rgb(235, 252, 255),
+                    x + 20,
+                    y + 6 + breath_dy,
+                    Rgba8::rgb(255, 255, 248),
+                    LayerTag::Hero,
+                );
+                canvas.set(
+                    x + 20,
+                    y + 5 + breath_dy,
+                    Rgba8::rgb(170, 246, 255),
                     LayerTag::Hero,
                 );
             }
             HeroClass::GuildCleric => {
                 canvas.set(
-                    x + 13,
+                    x + 20,
+                    y + 6 + breath_dy,
+                    Rgba8::rgb(255, 254, 224),
+                    LayerTag::Hero,
+                );
+                canvas.set(
+                    x + 20,
                     y + 7 + breath_dy,
-                    Rgba8::rgb(255, 250, 200),
+                    Rgba8::rgb(255, 236, 130),
                     LayerTag::Hero,
                 );
             }
             HeroClass::ForgeKnight => {
                 canvas.set(
-                    x + 13,
-                    y + 8 + breath_dy,
-                    Rgba8::rgb(255, 232, 130),
+                    x + 20,
+                    y + 7 + breath_dy,
+                    Rgba8::rgb(255, 244, 170),
                     LayerTag::Hero,
                 );
             }
-            HeroClass::ShadowRanger
-            | HeroClass::SkyArtificer
-            | HeroClass::IronPaladin
-            | HeroClass::WanderingBard => {}
+            HeroClass::SkyArtificer => {
+                canvas.set(x + 20, y + 20, Rgba8::rgb(220, 252, 255), LayerTag::Hero);
+            }
+            HeroClass::IronPaladin => {
+                canvas.set(
+                    x + 19,
+                    y + 4 + breath_dy,
+                    Rgba8::rgb(255, 255, 250),
+                    LayerTag::Hero,
+                );
+            }
+            HeroClass::ShadowRanger | HeroClass::WanderingBard => {}
         }
     }
 }
 
 // ============================================================================
-// 12x10 PET SPRITES (Facing LEFT toward the campfire, 2-frame idle animations)
+// 18x15 PET SPRITES (Facing LEFT toward the campfire, 2-frame idle animations)
 // ============================================================================
 
-/// Rust — Ferris Crab (Frame A: claws open; Frame B: claws snipped up).
-const PET_FERRIS_A: [&str; 10] = [
-    "............",
-    ".oo......oo.",
-    "olao.oo.oalo",
-    ".oolmllmloo.",
-    ".olmmmmlmmo.",
-    "olmeemmeemlo",
-    "olmmmmmmmmmo",
-    ".ooddddddoo.",
-    ".oo.o..o.oo.",
-    "............",
+/// Rust — Ferris Crab (Frame A: pincers wide open; Frame B: claws snapped up & legs scuttled).
+const PET_FERRIS_A: [&str; PET_H] = [
+    "..................",
+    ".o..o........o..o.",
+    "olo.oo......oo.olo",
+    "oloo.oo....oo.oolo",
+    ".olmo.oo..oo.omlo.",
+    "..olooew..weoolo..",
+    "...oooolllloooo...",
+    "..oollmlllmmlloo..",
+    ".olllmllllmmllmlo.",
+    "olmmmmmmmmmmmmmmdo",
+    ".olmmmmmaammmmmdo.",
+    "..oodddaaaaadddoo.",
+    "..oo.oo.oo.oo.oo..",
+    ".oo..o..oo..o..oo.",
+    "..................",
 ];
-const PET_FERRIS_B: [&str; 10] = [
-    ".oo......oo.",
-    "oalo....olao",
-    ".oo.oooo.oo.",
-    ".oolmllmloo.",
-    ".olmmmmlmmo.",
-    "olmeemmeemlo",
-    "olmmmmmmmmmo",
-    ".ooddddddoo.",
-    "oo..o..o..oo",
-    "............",
-];
-
-/// Python — Perched Owl (Frame A: upright; Frame B: wing ruffle & blink).
-const PET_OWL_A: [&str; 10] = [
-    "....o..o....",
-    "...olmmlo...",
-    "..olmeemlo..",
-    "..olmaamlo..",
-    "..olmaaamo..",
-    "..olmaadmo..",
-    "...olmdmo...",
-    "...ooddoo...",
-    "....o..o....",
-    "...oooooo...",
-];
-const PET_OWL_B: [&str; 10] = [
-    "............",
-    "....o..o....",
-    "...olmmlo...",
-    "..olmeemlo..",
-    "..olmaamlo..",
-    ".oolmaaamoo.",
-    "..olmaadmo..",
-    "...ooddoo...",
-    "....o..o....",
-    "...oooooo...",
+const PET_FERRIS_B: [&str; PET_H] = [
+    "..oo..........oo..",
+    ".ollo........ollo.",
+    "olmlo........olmlo",
+    ".olmo..o..o..omlo.",
+    "..olooew..weoolo..",
+    "...oooolllloooo...",
+    "..oollmlllmmlloo..",
+    ".olllmllllmmllmlo.",
+    "olmmmmmmmmmmmmmmdo",
+    ".olmmmmmaammmmmdo.",
+    "..oodddaaaaadddoo.",
+    "...oo.oo..oo.oo...",
+    "..oo..o....o..oo..",
+    ".oo..oo....oo..oo.",
+    "..................",
 ];
 
-/// JS/TS — Curled Red Fox (Frame A: tail relaxed; Frame B: fluffy tail swish up).
-const PET_FOX_A: [&str; 10] = [
-    "..oo..oo....",
-    "..oloolo....",
-    ".olllllmo...",
-    ".olellmmo.oo",
-    ".ooaammmoaao",
-    "...ommmmaalo",
-    "..olmmmmmlo.",
-    "..oammmmdoo.",
-    "..ooddddoo..",
-    "............",
+/// Python — Perched Horned Owl (Frame A: alert upright; Frame B: cozy wing ruffle).
+const PET_OWL_A: [&str; PET_H] = [
+    "....oo......oo....",
+    "....oloo..oolo....",
+    "....ollllllllo....",
+    "...oloeEooEeolo...",
+    "...oloeeooeeolo...",
+    "...ollooaaooolo...",
+    "...odllmaallmdo...",
+    "..odmlllmlllmmdo..",
+    "..odmllmdmllmmdo..",
+    "..odmmllmllmmmdo..",
+    "...odmllmdlmmdo...",
+    "....ooddddddoo....",
+    ".....oao..oao.....",
+    "...ooUUUUUUUUoo...",
+    "...oUuuuuuuuuUo...",
 ];
-const PET_FOX_B: [&str; 10] = [
-    "..oo..oo..oo",
-    "..oloolo.oao",
-    ".olllllmoalo",
-    ".olellmmoalo",
-    ".ooaammmooo.",
-    "...ommmmmlo.",
-    "..olmmmmmlo.",
-    "..oammmmdoo.",
-    "..ooddddoo..",
-    "............",
-];
-
-/// Go — Cheerful Gopher (Frame A: resting; Frame B: happy 1px bob).
-const PET_GOPHER_A: [&str; 10] = [
-    "............",
-    "..oo....oo..",
-    "..oolllloo..",
-    ".olaeolaelo.",
-    ".olmmmmmmo..",
-    ".olmmaammo..",
-    ".olmmmmmmmo.",
-    "..olmmmmmo..",
-    "..ooddddoo..",
-    "...oo..oo...",
-];
-const PET_GOPHER_B: [&str; 10] = [
-    "..oo....oo..",
-    "..oolllloo..",
-    ".olaeolaelo.",
-    ".olmmmmmmo..",
-    ".olmmaammo..",
-    ".olmmmmmmmo.",
-    "..olmmmmmo..",
-    "..ooddddoo..",
-    "...oo..oo...",
-    "............",
+const PET_OWL_B: [&str; PET_H] = [
+    "..................",
+    "....oo......oo....",
+    "....oloo..oolo....",
+    "....ollllllllo....",
+    "...oloeEooEeolo...",
+    "...oloeeooeeolo...",
+    "...ollooaaooolo...",
+    "..oodllmaallmdoo..",
+    ".odmmlllmlllmmdmo.",
+    ".odmmllmdmllmmdmo.",
+    "..oodmllmllmmdoo..",
+    "....ooddddddoo....",
+    ".....oao..oao.....",
+    "...ooUUUUUUUUoo...",
+    "...oUuuuuuuuuUo...",
 ];
 
-/// C/C++ — Loyal Timber Wolf (Frame A: alert ears; Frame B: ear twitch & calm breath).
-const PET_WOLF_A: [&str; 10] = [
-    "..oo.oo.....",
-    "..ololo.....",
-    ".ollllmo....",
-    "oolellmmo...",
-    ".ooaammmoo..",
-    "...oammmmlo.",
-    "...oammmmmo.",
-    "...olmdmdlo.",
-    "...oo.o.ooo.",
-    "............",
+/// JS/TS — Curled Red Fox (Frame A: fluffy white-tipped tail curled; Frame B: happy tail wag).
+const PET_FOX_A: [&str; PET_H] = [
+    "...oo...oo........",
+    "...odo.odo........",
+    "..olmololmo.......",
+    "..olllllmmo...ooo.",
+    ".olleEllmmdo.oaawo",
+    "ooolellmmdo.oaaalo",
+    ".ooaaallmdo.oaamlo",
+    "..ooaammmdoo.ommlo",
+    "....oaammmmooommmo",
+    "...ooaammmmmmmmmmo",
+    "...olammmmmmmmmdo.",
+    "...olammmmmmmdmdo.",
+    "...ooomdmmmdodmdo.",
+    "....oodo.odoodddo.",
+    ".....oo...oo.ooo..",
 ];
-const PET_WOLF_B: [&str; 10] = [
-    "..oo..oo....",
-    "..olo.lo....",
-    ".ollllmo....",
-    "oolellmmo...",
-    ".ooaammmoo..",
-    "...oammmmlo.",
-    "...oammmmmo.",
-    "...olmdmdlo.",
-    "...oo.o.ooo.",
-    "............",
-];
-
-/// Java/Kotlin — Perched Peregrine Falcon (Frame A: sleek; Frame B: wing flutter).
-const PET_FALCON_A: [&str; 10] = [
-    "....oooo....",
-    "...olmmlo...",
-    "..eelmddo...",
-    "...oamddoo..",
-    "...oamdddo..",
-    "...oamdddo..",
-    "....oodddoo.",
-    ".....o..o...",
-    "....oooooo..",
-    "............",
-];
-const PET_FALCON_B: [&str; 10] = [
-    "....oooo....",
-    "...olmmlo...",
-    "..eelmddo...",
-    "...oamddooo.",
-    "...oamddddo.",
-    "...oamdddoo.",
-    "....oodddo..",
-    ".....o..o...",
-    "....oooooo..",
-    "............",
+const PET_FOX_B: [&str; PET_H] = [
+    "...oo...oo........",
+    "...odo.odo.....ooo",
+    "..olmololmo...oawo",
+    "..olllllmmo..oaaao",
+    ".olleEllmmdo.oaalo",
+    "ooolellmmdo..oamlo",
+    ".ooaaallmdo..ommlo",
+    "..ooaammmdo..ommlo",
+    "....oaammmmooommmo",
+    "...ooaammmmmmmmmdo",
+    "...olammmmmmmmmdo.",
+    "...olammmmmmmdmdo.",
+    "...ooomdmmmdodmdo.",
+    "....oodo.odoodddo.",
+    ".....oo...oo.ooo..",
 ];
 
-/// Default/Other — Cozy Camp Cat (Frame A: curled tail; Frame B: swishing tail & blink).
-const PET_CAT_A: [&str; 10] = [
-    "............",
-    "..oo..oo....",
-    "..oloolo....",
-    ".olmeemlo...",
-    ".olmaamlo.oo",
-    "..olmmmmoolo",
-    ".oolmmmmmlo.",
-    ".olammmmdoo.",
-    "..oooooooo..",
-    "............",
+/// Go — Cheerful Sky-Blue Gopher (Frame A: seated; Frame B: cheerful 1px hop).
+const PET_GOPHER_A: [&str; PET_H] = [
+    "..................",
+    "..oo........oo....",
+    ".olmooooooooolo...",
+    "..oollllllllllo...",
+    "..olooaaaooaaaoo..",
+    "..oloeeaaoeeaaoo..",
+    "..olooaaappaaaoo..",
+    "..olmmllowwollmo..",
+    "..olmmmlooolmmmo..",
+    ".oolmmmmmmmmmmmoo.",
+    ".olpmmmmmmmmmmpdo.",
+    "..olmmmmmmmmmmmdo.",
+    "...olmmmmmmmmmdo..",
+    "...ooppo..ooppoo..",
+    "....ooo....ooo....",
 ];
-const PET_CAT_B: [&str; 10] = [
-    "..........oo",
-    "..oo..oo..lo",
-    "..oloolo.olo",
-    ".olmeemlooo.",
-    ".olmaamlo...",
-    "..olmmmmmo..",
-    ".oolmmmmmlo.",
-    ".olammmmdoo.",
-    "..oooooooo..",
-    "............",
+const PET_GOPHER_B: [&str; PET_H] = [
+    "..oo........oo....",
+    ".olmooooooooolo...",
+    "..oollllllllllo...",
+    "..olooaaaooaaaoo..",
+    "..oloeeaaoeeaaoo..",
+    "..olooaaappaaaoo..",
+    "..olmmllowwollmo..",
+    "..olmmmlooolmmmo..",
+    ".oolmmmmmmmmmmmoo.",
+    ".olpmmmmmmmmmmpdo.",
+    "..olmmmmmmmmmmmdo.",
+    "...olmmmmmmmmmdo..",
+    "...ooppo..ooppoo..",
+    "....ooo....ooo....",
+    "..................",
 ];
 
-/// Draws the animated `12x10` companion pet at top-left `(x, y)` facing left toward the fire.
+/// C/C++ — Noble Timber Wolf (Frame A: alert ears; Frame B: ear twitch & bushy tail lift).
+const PET_WOLF_A: [&str; PET_H] = [
+    "....oo.oo.........",
+    "....oloolo........",
+    "...ollllmmo.......",
+    "..oollEemmdo......",
+    "oooollllmmdo......",
+    ".oooaaalmmdoo.....",
+    "...ooaaallmmdo....",
+    "....oaaalmmmdo..oo",
+    "....oaaammmmmdoolo",
+    "....olammmmmmmmalo",
+    "....olammmmmmmmalo",
+    "....olmmmdmmmmmdo.",
+    "....olmdodmmmdmdo.",
+    "...oollo.ollloddo.",
+    "....ooo...ooo.ooo.",
+];
+const PET_WOLF_B: [&str; PET_H] = [
+    "...oo...oo........",
+    "....olo.lo........",
+    "...ollllmmo.......",
+    "..oollEemmdo......",
+    "oooollllmmdo......",
+    ".oooaaalmmdoo.....",
+    "...ooaaallmmdo..oo",
+    "....oaaalmmmdo.oao",
+    "....oaaammmmmdoalo",
+    "....olammmmmmmmdo.",
+    "....olammmmmmmmdo.",
+    "....olmmmdmmmmmdo.",
+    "....olmdodmmmdmdo.",
+    "...oollo.ollloddo.",
+    "....ooo...ooo.ooo.",
+];
+
+/// Java/Kotlin — Perched Peregrine Falcon (Frame A: sleek; Frame B: proud wing settle).
+const PET_FALCON_A: [&str; PET_H] = [
+    ".....ooooo........",
+    "....odmmmmo.......",
+    "..oooeEdmmdo......",
+    ".oaaooldmmmdo.....",
+    ".oaooallmmmdoo....",
+    "....oallmmmddoo...",
+    "....olldmmmdddo...",
+    "....olllmmddddoo..",
+    "....olldmmdddddo..",
+    ".....ollmmdddddoo.",
+    "......oommddddddo.",
+    "......oaooaoooddo.",
+    "....ooUUUUUUoooodo",
+    "...oUUuuuuuuUUoo..",
+    "...oooooooooooo...",
+];
+const PET_FALCON_B: [&str; PET_H] = [
+    ".....ooooo........",
+    "....odmmmmo.......",
+    "..oooeEdmmdo......",
+    ".oaaooldmmmdo.....",
+    ".oaooallmmmdooo...",
+    "....oallmmmddmdo..",
+    "....olldmmmddddo..",
+    "....olllmmdddddoo.",
+    "....olldmmdddddo..",
+    ".....ollmmdddddoo.",
+    "......oommddddddo.",
+    "......oaooaoooddo.",
+    "....ooUUUUUUoooodo",
+    "...oUUuuuuuuUUoo..",
+    "...oooooooooooo...",
+];
+
+/// Default/Other — Cozy Camp Cat (Frame A: tail curved right; Frame B: tail swished upright).
+const PET_CAT_A: [&str; PET_H] = [
+    "..................",
+    "..oo....oo........",
+    "..opo..opo........",
+    ".olmooooolo....oo.",
+    ".ollllllllo...olmo",
+    ".oleEllleElo...omo",
+    ".olllppplllo...omo",
+    "..olwwwwllo...ommo",
+    "...olmmmmooo.ommo.",
+    "..ollmmmmmmmoomo..",
+    "..olllmmmmmmmmo...",
+    "..olllmmmmmmmdo...",
+    "..oollmmmmmmmdo...",
+    "...owwo.owwoodo...",
+    "....oo...oo.oo....",
+];
+const PET_CAT_B: [&str; PET_H] = [
+    "..................",
+    "..oo....oo...oo...",
+    "..opo..opo..olmo..",
+    ".olmooooolo..omo..",
+    ".ollllllllo..omo..",
+    ".oleEllleElo..omo.",
+    ".olllppplllo..omo.",
+    "..olwwwwllo..ommo.",
+    "...olmmmmooo.ommo.",
+    "..ollmmmmmmmoomo..",
+    "..olllmmmmmmmmo...",
+    "..olllmmmmmmmdo...",
+    "..oollmmmmmmmdo...",
+    "...owwo.owwoodo...",
+    "....oo...oo.oo....",
+];
+
+/// Draws the animated `18x15` companion pet at top-left `(x, y)` facing left toward the fire.
 ///
-/// Cycles seamlessly on period `18` (2 idle cycles per `36`-frame loop) with a phase offset
+/// Cycles seamlessly on period `12` (2 idle cycles per `24`-frame loop) with a phase offset
 /// from the hero so hero and pet feel independently alive.
 pub fn draw_pet(
     canvas: &mut Canvas,
@@ -580,11 +834,11 @@ pub fn draw_pet(
     palette: &PetPalette,
     frame: usize,
 ) {
-    let phase = (frame + 5) % 18;
-    let alt_pose = phase >= 9;
-    let blinking = (phase == 14 || phase == 15) && matches!(pet, PetKind::Owl | PetKind::CampCat);
+    let phase = (frame + 3) % 12;
+    let alt_pose = phase >= 6;
+    let blinking = phase == 10 && matches!(pet, PetKind::Owl | PetKind::CampCat | PetKind::Fox);
 
-    let rows: &[&str; 10] = match (pet, alt_pose) {
+    let rows: &[&str; PET_H] = match (pet, alt_pose) {
         (PetKind::FerrisCrab, false) => &PET_FERRIS_A,
         (PetKind::FerrisCrab, true) => &PET_FERRIS_B,
         (PetKind::Owl, false) => &PET_OWL_A,
@@ -607,7 +861,7 @@ pub fn draw_pet(
 }
 
 // ============================================================================
-// CAMP SHELTERS, GUILD BANNER & RPG PROPS
+// WIDESCREEN CAMP SHELTERS, GUILD BANNER & RPG PROPS (280x104 PROPORTIONS)
 // ============================================================================
 
 /// Draws the camp shelter (`Bedroll`, `PupTent`, `AdventurerTent`, or `GuildPavilion`)
@@ -622,227 +876,330 @@ pub fn draw_shelter(
     gold_crest: bool,
 ) {
     let outline = palette.fire.char_wood;
-    let interior_dark = palette.ground_shadow.lerp(palette.fire.char_wood, 150);
-    let interior_warm = interior_dark.lerp(palette.fire.orange, 75);
+    let interior_dark = palette.ground_shadow.lerp(palette.fire.char_wood, 155);
+    let interior_warm = interior_dark.lerp(palette.fire.orange, 88);
 
     match tier {
         CampTier::Bedroll => {
-            // Cozy rolled woolen bedroll + small travel pack (18x8)
-            let left = cx - 9;
-            let top = base_y - 6;
-            // Groundsheet
-            canvas.fill_rect(left, base_y - 2, 18, 2, palette.canvas_dark, LayerTag::Tent);
-            // Blanket body
-            canvas.fill_rect(left + 1, top + 1, 15, 4, accent, LayerTag::Tent);
+            // Spacious rolled woolen bedroll + leaning travel pack (28x10)
+            let left = cx - 14;
+            let top = base_y - 8;
+            // Travel pack leaning behind left pillow end
+            canvas.fill_rect(left, top - 2, 7, 9, outline, LayerTag::Tent);
+            canvas.fill_rect(left + 1, top - 1, 5, 7, palette.wood_mid, LayerTag::Tent);
+            canvas.fill_rect(left + 1, top - 1, 5, 2, palette.wood_light, LayerTag::Tent);
+            canvas.fill_rect(left + 3, top + 1, 1, 2, palette.fire.gold, LayerTag::Tent);
+            // Groundsheet mat
             canvas.fill_rect(
-                left + 1,
-                top + 1,
-                15,
+                left + 5,
+                base_y - 2,
+                23,
+                2,
+                palette.canvas_dark,
+                LayerTag::Tent,
+            );
+            // Thick quilted woolen blanket
+            canvas.fill_rect(left + 6, top + 1, 21, 6, outline, LayerTag::Tent);
+            canvas.fill_rect(left + 7, top + 2, 19, 4, accent, LayerTag::Tent);
+            canvas.fill_rect(
+                left + 7,
+                top + 2,
+                19,
                 1,
-                accent.lerp(palette.canvas_light, 80),
+                accent.lerp(palette.canvas_light, 90),
                 LayerTag::Tent,
             );
             canvas.fill_rect(
-                left + 1,
-                top + 4,
-                15,
+                left + 7,
+                top + 5,
+                19,
                 1,
-                accent.lerp(outline, 90),
+                accent.lerp(outline, 95),
                 LayerTag::Tent,
             );
-            // Rolled pillow end on left
-            canvas.fill_rect(left + 1, top, 4, 5, palette.canvas_mid, LayerTag::Tent);
+            // Rolled canvas pillow bolster
+            canvas.fill_rect(left + 6, top, 6, 7, outline, LayerTag::Tent);
+            canvas.fill_rect(left + 7, top + 1, 4, 5, palette.canvas_mid, LayerTag::Tent);
             canvas.fill_rect(
-                left + 2,
+                left + 8,
                 top + 1,
                 2,
                 3,
                 palette.canvas_light,
                 LayerTag::Tent,
             );
-            // Leather binding straps
-            canvas.fill_rect(left + 6, top + 1, 1, 4, palette.wood_dark, LayerTag::Tent);
-            canvas.fill_rect(left + 12, top + 1, 1, 4, palette.wood_dark, LayerTag::Tent);
-            // Subtle dark outline base
-            canvas.draw_line(left, base_y, left + 17, base_y, outline, LayerTag::Tent);
+            // Leather bedroll straps
+            canvas.fill_rect(left + 14, top + 2, 1, 4, palette.wood_dark, LayerTag::Tent);
+            canvas.fill_rect(left + 21, top + 2, 1, 4, palette.wood_dark, LayerTag::Tent);
+            canvas.draw_line(left, base_y, left + 27, base_y, outline, LayerTag::Tent);
         }
         CampTier::PupTent => {
-            // Classic pitched A-frame canvas tent (28x18)
-            let height = 16;
-            let half_w = 13;
+            // Spacious pitched A-frame canvas tent (38x22)
+            let height = 21;
+            let half_w = 18;
             // Wooden ridge pole tip
             canvas.fill_rect(
                 cx,
-                base_y - height - 2,
-                1,
-                3,
+                base_y - height - 3,
+                2,
+                4,
                 palette.wood_mid,
                 LayerTag::Tent,
             );
+            canvas.set(cx, base_y - height - 3, palette.wood_light, LayerTag::Tent);
             for dy in 0..=height {
                 let row_y = base_y - height + dy;
                 let span = (dy * half_w) / height;
-                // Left shadow slope
                 for dx in -span..=0 {
                     let shade = if dx == -span {
                         outline
-                    } else if dx < -span / 2 {
+                    } else if dx < -(span * 2) / 3 {
                         palette.canvas_dark
+                    } else if dx == -span / 2 {
+                        palette.canvas_dark.lerp(palette.canvas_mid, 110)
                     } else {
                         palette.canvas_mid
                     };
                     canvas.set(cx + dx, row_y, shade, LayerTag::Tent);
                 }
-                // Right fire-facing slope
                 for dx in 1..=span {
                     let shade = if dx == span {
                         outline
-                    } else if dx > span - 3 {
+                    } else if dx > span - 4 {
                         palette.canvas_light
                     } else {
-                        palette.canvas_mid
+                        palette.canvas_mid.lerp(palette.canvas_light, 85)
                     };
                     canvas.set(cx + dx, row_y, shade, LayerTag::Tent);
                 }
             }
-            // Accent stripe near base hem
+            // Decorative accent trim near base hem
             canvas.draw_line(
-                cx - 10,
+                cx - 15,
+                base_y - 3,
+                cx + 15,
+                base_y - 3,
+                accent,
+                LayerTag::Tent,
+            );
+            canvas.draw_line(
+                cx - 16,
                 base_y - 2,
-                cx + 10,
+                cx + 16,
                 base_y - 2,
                 accent,
                 LayerTag::Tent,
             );
-            // Dark triangular tent doorway glowing warmly inside
-            let door_h = 9;
+            // Open triangular tent doorway with warm hearth-lit interior
+            let door_h = 12;
             for dy in 0..door_h {
                 let row_y = base_y - door_h + 1 + dy;
-                let dw = (dy * 4) / door_h;
+                let dw = 1 + (dy * 5) / door_h;
                 for dx in -dw..=dw {
-                    let col = if dx > 0 { interior_warm } else { interior_dark };
-                    canvas.set(cx + 2 + dx, row_y, col, LayerTag::Tent);
+                    let col = if dx > 0 && dy > 4 {
+                        interior_warm
+                    } else {
+                        interior_dark
+                    };
+                    canvas.set(cx + 3 + dx, row_y, col, LayerTag::Tent);
                 }
             }
-            // Stakes
-            canvas.fill_rect(
-                cx - half_w - 1,
-                base_y - 1,
-                1,
-                2,
+            // Door flap accent edges
+            canvas.draw_line(
+                cx + 3,
+                base_y - door_h,
+                cx + 9,
+                base_y,
+                accent,
+                LayerTag::Tent,
+            );
+            canvas.draw_line(
+                cx + 2,
+                base_y - door_h,
+                cx - 3,
+                base_y,
+                outline,
+                LayerTag::Tent,
+            );
+            // Guy ropes & stakes
+            canvas.draw_line(
+                cx - half_w,
+                base_y - 3,
+                cx - half_w - 3,
+                base_y,
+                palette.wood_dark,
+                LayerTag::Tent,
+            );
+            canvas.draw_line(
+                cx + half_w,
+                base_y - 3,
+                cx + half_w + 3,
+                base_y,
                 palette.wood_dark,
                 LayerTag::Tent,
             );
             canvas.fill_rect(
-                cx + half_w + 1,
+                cx - half_w - 3,
                 base_y - 1,
                 1,
                 2,
-                palette.wood_dark,
+                palette.wood_mid,
+                LayerTag::Tent,
+            );
+            canvas.fill_rect(
+                cx + half_w + 3,
+                base_y - 1,
+                1,
+                2,
+                palette.wood_mid,
                 LayerTag::Tent,
             );
         }
         CampTier::AdventurerTent => {
-            // Reinforced ridge-beam RPG tent (32x21)
-            let height = 19;
+            // Reinforced 3/4 ridge-beam RPG tent (44x25, spans cx-22..=cx+22)
+            let height = 24;
             let top_y = base_y - height;
-            // Side wall + sloped roof ridge
             for dy in 0..=height {
                 let row_y = top_y + dy;
-                let left_x = cx - 8 - (dy * 8) / height;
-                let right_x = cx + 6 + (dy * 10) / height;
-                let ridge_x = cx + 4;
+                let left_x = cx - 11 - (dy * 10) / height;
+                let right_x = cx + 8 + (dy * 13) / height;
+                let ridge_x = cx + 6;
                 for px in left_x..=right_x {
                     let color = if px == left_x || px == right_x || dy == 0 {
                         outline
-                    } else if px < ridge_x - 3 {
+                    } else if px < ridge_x - 5 {
                         palette.canvas_dark
                     } else if px < ridge_x {
                         palette.canvas_mid
-                    } else if px > right_x - 3 {
+                    } else if px > right_x - 4 {
                         palette.canvas_light
                     } else {
-                        palette.canvas_mid.lerp(palette.canvas_light, 110)
+                        palette.canvas_mid.lerp(palette.canvas_light, 115)
                     };
                     canvas.set(px, row_y, color, LayerTag::Tent);
                 }
             }
-            // Ridge beam & accent trim
+            // Sturdy timber ridge pole & front gable post
+            canvas.fill_rect(cx - 11, top_y + 1, 20, 2, palette.wood_mid, LayerTag::Tent);
             canvas.draw_line(
-                cx - 8,
+                cx - 11,
                 top_y + 1,
-                cx + 6,
+                cx + 8,
                 top_y + 1,
-                palette.wood_mid,
+                palette.wood_light,
+                LayerTag::Tent,
+            );
+            canvas.fill_rect(cx + 7, top_y - 2, 2, 3, palette.wood_mid, LayerTag::Tent);
+            // Decorative language-accent trim band
+            canvas.draw_line(
+                cx - 19,
+                base_y - 4,
+                cx + 19,
+                base_y - 4,
+                accent,
                 LayerTag::Tent,
             );
             canvas.draw_line(
-                cx - 14,
+                cx - 19,
                 base_y - 3,
-                cx + 14,
+                cx + 19,
                 base_y - 3,
                 accent,
                 LayerTag::Tent,
             );
-            // Open entrance facing right/front with warm interior lantern bounce
-            for dy in 0..11 {
-                let row_y = base_y - 10 + dy;
-                let dw = 1 + (dy * 4) / 11;
+            // Welcoming open doorway with warm interior accent
+            let door_h = 14;
+            for dy in 0..door_h {
+                let row_y = base_y - door_h + 1 + dy;
+                let dw = 2 + (dy * 5) / door_h;
                 for dx in -dw..=dw {
-                    let col = if dy > 6 { interior_warm } else { interior_dark };
-                    canvas.set(cx + 5 + dx, row_y, col, LayerTag::Tent);
+                    let col = if dy > 7 && dx > -1 {
+                        interior_warm
+                    } else {
+                        interior_dark
+                    };
+                    canvas.set(cx + 7 + dx, row_y, col, LayerTag::Tent);
                 }
             }
-            // Rolled back doorway flap trim
-            canvas.draw_line(cx + 5, base_y - 11, cx + 10, base_y, accent, LayerTag::Tent);
-            canvas.draw_line(cx + 4, base_y - 11, cx, base_y, outline, LayerTag::Tent);
-            // Guy lines & wooden pegs
+            // Rolled back doorway flaps + wooden front ridge beam
             canvas.draw_line(
-                cx - 15,
-                base_y - 2,
-                cx - 18,
+                cx + 7,
+                base_y - door_h,
+                cx + 14,
+                base_y,
+                accent,
+                LayerTag::Tent,
+            );
+            canvas.draw_line(cx + 6, base_y - door_h, cx, base_y, outline, LayerTag::Tent);
+            // Guy lines & wooden stakes
+            canvas.draw_line(
+                cx - 20,
+                base_y - 3,
+                cx - 22,
                 base_y,
                 palette.wood_dark,
                 LayerTag::Tent,
             );
             canvas.draw_line(
-                cx + 15,
-                base_y - 2,
-                cx + 18,
+                cx + 20,
+                base_y - 3,
+                cx + 22,
                 base_y,
                 palette.wood_dark,
+                LayerTag::Tent,
+            );
+            canvas.fill_rect(
+                cx - 22,
+                base_y - 1,
+                1,
+                2,
+                palette.wood_light,
+                LayerTag::Tent,
+            );
+            canvas.fill_rect(
+                cx + 22,
+                base_y - 1,
+                1,
+                2,
+                palette.wood_light,
                 LayerTag::Tent,
             );
         }
         CampTier::GuildPavilion => {
-            // Grand peaked guild pavilion (29x25) with scalloped valance & crest finial
-            let roof_h = 11;
-            let wall_h = 13;
+            // Grand peaked royal guild pavilion (44x30, spans cx-22..=cx+22)
+            let roof_h = 14;
+            let wall_h = 15;
             let wall_top = base_y - wall_h;
             let apex_y = wall_top - roof_h;
 
-            // Finial pole + gold orb
-            canvas.fill_rect(cx, apex_y - 4, 1, 4, palette.wood_mid, LayerTag::Tent);
+            // Finial spear pole & glowing gold/silver finial orb
+            canvas.fill_rect(cx, apex_y - 5, 2, 5, palette.wood_mid, LayerTag::Tent);
             let finial_col = if gold_crest {
                 palette.fire.yellow
             } else {
                 palette.stone_lit
             };
-            canvas.fill_rect(cx - 1, apex_y - 4, 3, 2, finial_col, LayerTag::Tent);
-            canvas.set(cx, apex_y - 5, palette.fire.core, LayerTag::Tent);
+            canvas.fill_rect(cx - 1, apex_y - 5, 4, 2, finial_col, LayerTag::Tent);
+            canvas.set(cx, apex_y - 6, palette.fire.core, LayerTag::Tent);
+            canvas.set(cx + 1, apex_y - 6, palette.fire.core, LayerTag::Tent);
 
-            // Peaked pavilion canopy roof (half-width 14 -> clean separation from lantern & banner)
+            // Sweeping striped peaked pavilion canopy (half-width 21)
             for dy in 0..=roof_h {
                 let row_y = apex_y + dy;
-                let span = 1 + (dy * 13) / roof_h;
+                let span = 2 + (dy * 19) / roof_h;
                 for dx in -span..=span {
+                    let stripe = ((dx + span) / 4) % 2 == 1;
                     let color = if dx == -span || dx == span {
                         outline
-                    } else if (dx + dy).rem_euclid(6) == 0 {
-                        accent
-                    } else if dx < -2 {
+                    } else if stripe {
+                        if dx < -4 {
+                            accent.lerp(outline, 90)
+                        } else {
+                            accent
+                        }
+                    } else if dx < -5 {
                         palette.canvas_dark
-                    } else if dx < 4 {
+                    } else if dx < 5 {
                         palette.canvas_mid
                     } else {
                         palette.canvas_light
@@ -851,15 +1208,15 @@ pub fn draw_shelter(
                 }
             }
 
-            // Pavilion vertical walls
+            // Pavilion vertical draped walls (half-width 19)
             for dy in 0..=wall_h {
                 let row_y = wall_top + dy;
-                for dx in -12..=12 {
-                    let color = if dx == -12 || dx == 12 {
+                for dx in -19..=19 {
+                    let color = if dx == -19 || dx == 19 {
                         outline
-                    } else if dx < -3 {
+                    } else if dx < -6 {
                         palette.canvas_dark
-                    } else if dx < 4 {
+                    } else if dx < 5 {
                         palette.canvas_mid
                     } else {
                         palette.canvas_light
@@ -868,25 +1225,53 @@ pub fn draw_shelter(
                 }
             }
 
-            // Scalloped decorative valance trim
-            for dx in -13..=13 {
-                let drop = i32::from((dx + 13) % 4 < 2);
-                canvas.set(cx + dx, wall_top, accent, LayerTag::Tent);
-                canvas.set(cx + dx, wall_top + 1 + drop, accent, LayerTag::Tent);
-                if gold_crest && (dx + 13) % 4 == 1 {
-                    canvas.set(cx + dx, wall_top + 1, palette.fire.gold, LayerTag::Tent);
+            // Scalloped valance trim with gold tassels
+            for dx in -20..=20 {
+                let drop = i32::from((dx + 20) % 4 < 2);
+                canvas.set(cx + dx, wall_top, outline, LayerTag::Tent);
+                canvas.set(cx + dx, wall_top + 1, accent, LayerTag::Tent);
+                canvas.set(cx + dx, wall_top + 2 + drop, accent, LayerTag::Tent);
+                if gold_crest && (dx + 20) % 4 == 1 {
+                    canvas.set(cx + dx, wall_top + 2, palette.fire.gold, LayerTag::Tent);
                 }
             }
 
-            // Grand draped pavilion entrance with warm hearth-lit glow
-            canvas.fill_rect(cx + 1, base_y - 10, 8, 11, interior_dark, LayerTag::Tent);
-            canvas.fill_rect(cx + 3, base_y - 7, 5, 8, interior_warm, LayerTag::Tent);
-            canvas.draw_line(cx + 1, base_y - 10, cx + 1, base_y, accent, LayerTag::Tent);
-            canvas.draw_line(cx + 8, base_y - 10, cx + 8, base_y, accent, LayerTag::Tent);
-            // Tiny golden crest emblem on canopy peak
+            // Grand draped entrance facing right toward campfire with warm interior glow
+            canvas.fill_rect(cx + 2, base_y - 12, 11, 13, interior_dark, LayerTag::Tent);
+            canvas.fill_rect(cx + 5, base_y - 9, 7, 10, interior_warm, LayerTag::Tent);
+            canvas.fill_rect(cx + 2, base_y - 12, 1, 13, accent, LayerTag::Tent);
+            canvas.fill_rect(cx + 12, base_y - 12, 1, 13, accent, LayerTag::Tent);
+            // Wooden corner poles & base line
+            canvas.fill_rect(
+                cx - 19,
+                wall_top + 2,
+                1,
+                wall_h - 1,
+                palette.wood_dark,
+                LayerTag::Tent,
+            );
+            canvas.fill_rect(
+                cx + 19,
+                wall_top + 2,
+                1,
+                wall_h - 1,
+                palette.wood_mid,
+                LayerTag::Tent,
+            );
+            canvas.draw_line(cx - 21, base_y, cx + 21, base_y, outline, LayerTag::Tent);
+
+            // Golden heraldic crest medallion on canopy peak
             if gold_crest {
-                canvas.fill_rect(cx - 1, apex_y + 5, 3, 3, palette.fire.gold, LayerTag::Tent);
-                canvas.set(cx, apex_y + 6, palette.fire.core, LayerTag::Tent);
+                canvas.fill_rect(cx - 2, apex_y + 6, 5, 4, palette.fire.gold, LayerTag::Tent);
+                canvas.fill_rect(
+                    cx - 1,
+                    apex_y + 7,
+                    3,
+                    2,
+                    palette.fire.yellow,
+                    LayerTag::Tent,
+                );
+                canvas.set(cx, apex_y + 7, palette.fire.core, LayerTag::Tent);
             }
         }
     }
@@ -894,7 +1279,8 @@ pub fn draw_shelter(
 
 /// Draws the animated fluttering guild banner pole (`base_y` bottom) with `primary` and `trim` colors.
 ///
-/// Pennant cloth ripples smoothly with period `6` frames (6 wave cycles per `36`-frame loop).
+/// Pole rises `30px` tall (`base_y - 30..=base_y`) with an `11x9` heraldic swallowtail pennant
+/// rippling smoothly on period `8` frames (3 exact wave cycles per `24`-frame loop).
 pub fn draw_banner(
     canvas: &mut Canvas,
     pole_x: i32,
@@ -904,52 +1290,56 @@ pub fn draw_banner(
     gold_finial: bool,
     frame: usize,
 ) {
-    let top_y = base_y - 27;
-    let pole_dark = Rgba8::rgb(46, 33, 28);
-    let pole_light = Rgba8::rgb(112, 82, 58);
+    let top_y = base_y - 30;
+    let pole_dark = Rgba8::rgb(44, 30, 26);
+    let pole_light = Rgba8::rgb(122, 88, 60);
 
-    // Pole & finial (raised cleanly above hero headgear)
-    canvas.fill_rect(pole_x, top_y, 1, 28, pole_dark, LayerTag::Prop);
-    canvas.fill_rect(pole_x + 1, top_y + 1, 1, 27, pole_light, LayerTag::Prop);
+    // Tall sturdy wooden/iron flagpole + base mount
+    canvas.fill_rect(pole_x, top_y, 1, 31, pole_dark, LayerTag::Prop);
+    canvas.fill_rect(pole_x + 1, top_y + 1, 1, 30, pole_light, LayerTag::Prop);
+    canvas.fill_rect(pole_x - 1, base_y - 1, 4, 2, pole_dark, LayerTag::Prop);
+
+    // Gleaming spearhead finial
     let finial = if gold_finial {
         Rgba8::rgb(255, 224, 96)
     } else {
-        Rgba8::rgb(176, 188, 204)
+        Rgba8::rgb(184, 196, 212)
     };
-    canvas.fill_rect(pole_x, top_y - 2, 2, 2, finial, LayerTag::Prop);
-    canvas.set(pole_x, top_y - 3, Rgba8::rgb(255, 252, 224), LayerTag::Prop);
+    canvas.fill_rect(pole_x, top_y - 3, 2, 3, finial, LayerTag::Prop);
+    canvas.set(pole_x, top_y - 4, Rgba8::rgb(255, 252, 224), LayerTag::Prop);
 
-    // Animated swallowtail pennant flying right (width 8, height 8, period 6)
-    let phase = frame % 6;
-    let primary_dark = primary.lerp(pole_dark, 90);
-    let primary_light = primary.lerp(Rgba8::rgb(255, 248, 220), 65);
+    // Animated 11x9 heraldic swallowtail pennant flying right (x = pole_x + 2..=pole_x + 12)
+    let phase = frame % 8;
+    let primary_dark = primary.lerp(pole_dark, 92);
+    let primary_light = primary.lerp(Rgba8::rgb(255, 248, 224), 72);
 
-    for col in 0..8_i32 {
-        let wave_idx = (col as usize + phase) % 6;
+    for col in 0..11_i32 {
+        let wave_idx = (col as usize + phase) % 8;
         let dy_wave: i32 = match wave_idx {
-            0 | 1 => 0,
-            2 | 3 => 1,
+            0..=2 => 0,
+            3..=5 => 1,
             _ => -1,
         };
-        // Swallowtail notch at the trailing right edge
-        let top_row = i32::from(col >= 6);
-        let bot_row = if col >= 6 { 6 } else { 7 };
+        let top_row = i32::from(col >= 8);
+        let bot_row = if col >= 8 { 7 } else { 8 };
         for row in top_row..=bot_row {
-            if col == 7 && (3..=4).contains(&row) {
+            // Crisp V-shaped swallowtail notch at trailing edge
+            if col == 10 && (3..=5).contains(&row) {
+                continue;
+            }
+            if col == 9 && row == 4 {
                 continue;
             }
             let py = top_y + 2 + row + if col >= 2 { dy_wave } else { 0 };
             let px = pole_x + 2 + col;
-            let color = if row == top_row || row == bot_row {
+            let on_border = row == top_row || row == bot_row;
+            let on_emblem = (col - 4).abs() + (row - 4).abs() <= 1;
+            let color = if on_border || on_emblem {
                 trim
-            } else if col == 3 || col == 4 {
-                if row == 3 || row == 4 {
-                    trim
-                } else {
-                    primary_light
-                }
-            } else if wave_idx == 2 || wave_idx == 3 {
+            } else if wave_idx == 3 || wave_idx == 4 {
                 primary_dark
+            } else if wave_idx == 6 || wave_idx == 7 {
+                primary_light
             } else {
                 primary
             };
@@ -958,7 +1348,7 @@ pub fn draw_banner(
     }
 }
 
-/// Draws the wooden/iron-banded treasure chest (closed or open with golden glint).
+/// Draws the wooden/iron-banded `20x14` treasure chest (closed or open with overflowing gold).
 pub fn draw_treasure_chest(
     canvas: &mut Canvas,
     x: i32,
@@ -969,45 +1359,62 @@ pub fn draw_treasure_chest(
     frame: usize,
 ) {
     let outline = palette.fire.char_wood;
-    let top = base_y - 10;
+    let top = base_y - 13;
 
-    // Chest base box (14x7)
-    canvas.fill_rect(x, top + 4, 14, 7, outline, LayerTag::Prop);
-    canvas.fill_rect(x + 1, top + 5, 12, 5, palette.wood_mid, LayerTag::Prop);
-    canvas.fill_rect(x + 1, top + 8, 12, 2, palette.wood_dark, LayerTag::Prop);
-    // Vertical iron reinforcement bands
-    canvas.fill_rect(x + 2, top + 5, 1, 5, palette.stone_mid, LayerTag::Prop);
-    canvas.fill_rect(x + 11, top + 5, 1, 5, palette.stone_mid, LayerTag::Prop);
-    // Gold lock clasp
-    canvas.fill_rect(x + 6, top + 5, 2, 3, palette.fire.gold, LayerTag::Prop);
-    canvas.set(x + 6, top + 5, palette.fire.yellow, LayerTag::Prop);
+    // Chunky oak chest body (20x9)
+    canvas.fill_rect(x, top + 5, 20, 9, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 1, top + 6, 18, 7, palette.wood_mid, LayerTag::Prop);
+    canvas.fill_rect(x + 1, top + 10, 18, 3, palette.wood_dark, LayerTag::Prop);
+    canvas.draw_line(
+        x + 1,
+        top + 8,
+        x + 18,
+        top + 8,
+        palette.wood_dark,
+        LayerTag::Prop,
+    );
+    // Vertical iron reinforcement bands + corner rivets
+    canvas.fill_rect(x + 3, top + 6, 2, 7, palette.stone_mid, LayerTag::Prop);
+    canvas.fill_rect(x + 15, top + 6, 2, 7, palette.stone_mid, LayerTag::Prop);
+    canvas.set(x + 3, top + 7, palette.stone_lit, LayerTag::Prop);
+    canvas.set(x + 15, top + 7, palette.stone_lit, LayerTag::Prop);
+    // Ornate golden lock clasp
+    canvas.fill_rect(x + 8, top + 5, 4, 5, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 9, top + 6, 2, 3, palette.fire.gold, LayerTag::Prop);
+    canvas.set(x + 9, top + 6, palette.fire.yellow, LayerTag::Prop);
 
     if open {
-        // Raised open lid angled back
-        canvas.fill_rect(x + 1, top - 1, 12, 4, outline, LayerTag::Prop);
-        canvas.fill_rect(x + 2, top, 10, 2, palette.wood_dark, LayerTag::Prop);
-        canvas.fill_rect(x + 2, top, 1, 2, palette.stone_mid, LayerTag::Prop);
-        canvas.fill_rect(x + 11, top, 1, 2, palette.stone_mid, LayerTag::Prop);
-        // Overflowing gold treasure pile
-        canvas.fill_rect(x + 2, top + 3, 10, 2, palette.fire.gold, LayerTag::Prop);
-        canvas.fill_rect(x + 4, top + 2, 6, 2, palette.fire.yellow, LayerTag::Prop);
-        canvas.set(x + 5, top + 2, palette.fire.core, LayerTag::Prop);
-        canvas.set(x + 8, top + 3, palette.fire.core, LayerTag::Prop);
+        // Raised hinged lid angled back
+        canvas.fill_rect(x + 1, top - 1, 18, 5, outline, LayerTag::Prop);
+        canvas.fill_rect(x + 2, top, 16, 3, palette.wood_dark, LayerTag::Prop);
+        canvas.fill_rect(x + 2, top, 16, 1, palette.wood_mid, LayerTag::Prop);
+        canvas.fill_rect(x + 3, top, 2, 3, palette.stone_mid, LayerTag::Prop);
+        canvas.fill_rect(x + 15, top, 2, 3, palette.stone_mid, LayerTag::Prop);
+        // Gleaming pile of gold coins, crown peak & cyan jewel
+        canvas.fill_rect(x + 2, top + 4, 16, 2, palette.fire.gold, LayerTag::Prop);
+        canvas.fill_rect(x + 4, top + 2, 12, 3, palette.fire.yellow, LayerTag::Prop);
+        canvas.fill_rect(x + 7, top + 1, 6, 2, palette.fire.gold, LayerTag::Prop);
+        canvas.set(x + 7, top + 1, palette.fire.core, LayerTag::Prop);
+        canvas.set(x + 10, top + 1, palette.fire.core, LayerTag::Prop);
+        canvas.set(x + 12, top + 1, palette.fire.core, LayerTag::Prop);
+        canvas.set(x + 6, top + 3, palette.rune_glow, LayerTag::Prop);
+        canvas.set(x + 13, top + 3, palette.fire.crimson, LayerTag::Prop);
     } else {
-        // Curved closed chest lid
-        canvas.fill_rect(x + 1, top + 1, 12, 4, outline, LayerTag::Prop);
-        canvas.fill_rect(x + 2, top + 2, 10, 2, palette.wood_light, LayerTag::Prop);
-        canvas.fill_rect(x + 2, top + 2, 1, 2, palette.stone_lit, LayerTag::Prop);
-        canvas.fill_rect(x + 11, top + 2, 1, 2, palette.stone_lit, LayerTag::Prop);
+        // Domed closed oak lid with iron bands
+        canvas.fill_rect(x + 1, top + 1, 18, 5, outline, LayerTag::Prop);
+        canvas.fill_rect(x + 2, top + 2, 16, 3, palette.wood_light, LayerTag::Prop);
+        canvas.fill_rect(x + 2, top + 4, 16, 1, palette.wood_mid, LayerTag::Prop);
+        canvas.fill_rect(x + 3, top + 2, 2, 3, palette.stone_lit, LayerTag::Prop);
+        canvas.fill_rect(x + 15, top + 2, 2, 3, palette.stone_lit, LayerTag::Prop);
     }
 
-    // Periodic star/treasure sparkle on high-star accounts (period 12)
-    let glint_phase = frame % 12;
-    if star_glint && glint_phase < 4 {
-        let sx = x + 7;
+    // Periodic star/treasure sparkle on high-star accounts (period 8, divides 24)
+    let glint_phase = frame % 8;
+    if star_glint && glint_phase < 3 {
+        let sx = x + 10;
         let sy = if open { top } else { top + 1 };
         canvas.set(sx, sy, palette.fire.core, LayerTag::Prop);
-        if glint_phase == 1 || glint_phase == 2 {
+        if glint_phase == 1 {
             canvas.set(sx - 1, sy, palette.fire.yellow, LayerTag::Prop);
             canvas.set(sx + 1, sy, palette.fire.yellow, LayerTag::Prop);
             canvas.set(sx, sy - 1, palette.fire.yellow, LayerTag::Prop);
@@ -1016,7 +1423,7 @@ pub fn draw_treasure_chest(
     }
 }
 
-/// Draws a class-themed wooden weapon/tool rack (`12x16`).
+/// Draws a sturdy `20x22` wooden A-frame weapon rack displaying unmistakable class armaments.
 pub fn draw_weapon_rack(
     canvas: &mut Canvas,
     x: i32,
@@ -1024,36 +1431,118 @@ pub fn draw_weapon_rack(
     hero_class: HeroClass,
     palette: &ScenePalette,
 ) {
-    let top = base_y - 14;
-    // Wooden stand frame
-    canvas.fill_rect(x + 1, top + 2, 2, 13, palette.wood_dark, LayerTag::Prop);
-    canvas.fill_rect(x + 9, top + 2, 2, 13, palette.wood_dark, LayerTag::Prop);
-    canvas.fill_rect(x, top + 5, 12, 2, palette.wood_mid, LayerTag::Prop);
-    canvas.fill_rect(x, top + 11, 12, 2, palette.wood_mid, LayerTag::Prop);
-    // Feet
-    canvas.fill_rect(x, base_y, 3, 1, palette.fire.char_wood, LayerTag::Prop);
-    canvas.fill_rect(x + 9, base_y, 3, 1, palette.fire.char_wood, LayerTag::Prop);
+    let top = base_y - 21;
+    let outline = palette.fire.char_wood;
 
-    // Class-flavored armaments resting on rack
-    let accent = match hero_class {
-        HeroClass::ForgeKnight => palette.fire.orange,
-        HeroClass::ArcaneMage => palette.rune_glow,
-        HeroClass::ShadowRanger => palette.foliage[3],
-        HeroClass::SkyArtificer => palette.fire.gold,
-        HeroClass::IronPaladin => palette.stone_lit,
-        HeroClass::GuildCleric => palette.fire.yellow,
-        HeroClass::WanderingBard => palette.wood_light,
-    };
+    // Sturdy A-frame timber posts & horizontal rack crossbars
+    canvas.fill_rect(x + 2, top + 4, 2, 17, palette.wood_dark, LayerTag::Prop);
+    canvas.fill_rect(x + 16, top + 4, 2, 17, palette.wood_dark, LayerTag::Prop);
+    canvas.fill_rect(x + 3, top + 5, 1, 15, palette.wood_mid, LayerTag::Prop);
+    canvas.fill_rect(x + 16, top + 5, 1, 15, palette.wood_mid, LayerTag::Prop);
+    // Horizontal crossbars
+    canvas.fill_rect(x + 1, top + 8, 18, 2, palette.wood_mid, LayerTag::Prop);
+    canvas.fill_rect(x + 1, top + 16, 18, 2, palette.wood_mid, LayerTag::Prop);
+    canvas.draw_line(
+        x + 1,
+        top + 8,
+        x + 18,
+        top + 8,
+        palette.wood_light,
+        LayerTag::Prop,
+    );
+    // Grounded rack feet
+    canvas.fill_rect(x, base_y - 1, 5, 2, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 15, base_y - 1, 5, 2, outline, LayerTag::Prop);
 
-    // Left vertical weapon (blade / staff / bow)
-    canvas.fill_rect(x + 4, top, 1, 13, palette.stone_lit, LayerTag::Prop);
-    canvas.fill_rect(x + 3, top + 1, 3, 2, accent, LayerTag::Prop);
-    // Right vertical weapon
-    canvas.fill_rect(x + 7, top + 1, 1, 12, palette.stone_mid, LayerTag::Prop);
-    canvas.fill_rect(x + 6, top + 2, 3, 2, palette.fire.gold, LayerTag::Prop);
+    match hero_class {
+        HeroClass::ForgeKnight => {
+            // Giant copper-steel warhammer + iron battle-axe
+            canvas.fill_rect(x + 7, top + 4, 1, 15, palette.wood_light, LayerTag::Prop);
+            canvas.fill_rect(x + 5, top + 1, 5, 4, palette.stone_mid, LayerTag::Prop);
+            canvas.fill_rect(x + 6, top + 2, 3, 2, palette.fire.orange, LayerTag::Prop);
+            canvas.fill_rect(x + 12, top + 3, 1, 16, palette.wood_light, LayerTag::Prop);
+            canvas.fill_rect(x + 13, top + 3, 3, 4, palette.stone_lit, LayerTag::Prop);
+            canvas.set(x + 15, top + 4, palette.fire.gold, LayerTag::Prop);
+        }
+        HeroClass::ArcaneMage => {
+            // Glowing crystal-orb staff + star-tipped arcane wand
+            canvas.fill_rect(x + 7, top + 4, 1, 15, palette.wood_light, LayerTag::Prop);
+            canvas.fill_rect(x + 6, top + 1, 3, 3, palette.rune_glow, LayerTag::Fire);
+            canvas.set(x + 7, top + 2, palette.fire.core, LayerTag::Fire);
+            canvas.fill_rect(x + 12, top + 5, 1, 14, palette.wood_mid, LayerTag::Prop);
+            canvas.fill_rect(x + 11, top + 3, 3, 2, palette.fire.yellow, LayerTag::Fire);
+        }
+        HeroClass::ShadowRanger => {
+            // Tall curved recurve bow + feathered arrow quiver
+            canvas.draw_line(
+                x + 6,
+                top + 2,
+                x + 6,
+                top + 17,
+                palette.stone_lit,
+                LayerTag::Prop,
+            );
+            canvas.draw_line(
+                x + 6,
+                top + 2,
+                x + 9,
+                top + 9,
+                palette.wood_light,
+                LayerTag::Prop,
+            );
+            canvas.draw_line(
+                x + 9,
+                top + 10,
+                x + 6,
+                top + 17,
+                palette.wood_light,
+                LayerTag::Prop,
+            );
+            canvas.fill_rect(x + 12, top + 7, 3, 10, palette.wood_dark, LayerTag::Prop);
+            canvas.fill_rect(x + 13, top + 8, 1, 8, palette.wood_light, LayerTag::Prop);
+            canvas.set(x + 12, top + 5, Rgba8::rgb(244, 240, 232), LayerTag::Prop);
+            canvas.set(x + 14, top + 5, palette.fire.gold, LayerTag::Prop);
+            canvas.set(x + 13, top + 6, palette.foliage[3], LayerTag::Prop);
+        }
+        HeroClass::SkyArtificer => {
+            // Oversized brass spanner wrench + glowing aether coil rod
+            canvas.fill_rect(x + 7, top + 5, 2, 14, palette.fire.gold, LayerTag::Prop);
+            canvas.fill_rect(x + 5, top + 1, 2, 4, palette.fire.gold, LayerTag::Prop);
+            canvas.fill_rect(x + 9, top + 1, 2, 4, palette.fire.gold, LayerTag::Prop);
+            canvas.fill_rect(x + 6, top + 4, 4, 2, palette.fire.yellow, LayerTag::Prop);
+            canvas.fill_rect(x + 13, top + 5, 1, 14, palette.stone_lit, LayerTag::Prop);
+            canvas.fill_rect(x + 12, top + 3, 3, 3, palette.rune_glow, LayerTag::Fire);
+        }
+        HeroClass::IronPaladin => {
+            // Silver greatsword + crimson-crested heater shield
+            canvas.fill_rect(x + 7, top + 1, 2, 14, palette.stone_lit, LayerTag::Prop);
+            canvas.fill_rect(x + 5, top + 14, 6, 1, palette.fire.gold, LayerTag::Prop);
+            canvas.fill_rect(x + 7, top + 15, 2, 4, palette.wood_dark, LayerTag::Prop);
+            canvas.fill_rect(x + 11, top + 7, 5, 8, palette.stone_lit, LayerTag::Prop);
+            canvas.fill_rect(x + 12, top + 8, 3, 6, palette.fire.crimson, LayerTag::Prop);
+            canvas.fill_rect(x + 13, top + 9, 1, 4, palette.fire.gold, LayerTag::Prop);
+        }
+        HeroClass::GuildCleric => {
+            // Radiant golden sun-mace + sanctuary banner staff
+            canvas.fill_rect(x + 7, top + 5, 1, 14, palette.stone_lit, LayerTag::Prop);
+            canvas.fill_rect(x + 5, top + 2, 5, 3, palette.fire.gold, LayerTag::Prop);
+            canvas.set(x + 7, top + 1, palette.fire.yellow, LayerTag::Fire);
+            canvas.set(x + 7, top + 3, palette.fire.core, LayerTag::Fire);
+            canvas.fill_rect(x + 13, top + 3, 1, 16, palette.fire.gold, LayerTag::Prop);
+            canvas.fill_rect(x + 12, top + 5, 3, 4, palette.aurora_b, LayerTag::Prop);
+        }
+        HeroClass::WanderingBard => {
+            // Spare wooden lute + slender fencing rapier
+            canvas.fill_rect(x + 7, top + 3, 1, 9, palette.wood_dark, LayerTag::Prop);
+            canvas.fill_ellipse(x + 7, top + 14, 3, 3, palette.wood_light, LayerTag::Prop);
+            canvas.set(x + 7, top + 14, outline, LayerTag::Prop);
+            canvas.fill_rect(x + 13, top + 2, 1, 14, palette.stone_lit, LayerTag::Prop);
+            canvas.fill_rect(x + 12, top + 14, 3, 2, palette.fire.gold, LayerTag::Prop);
+        }
+    }
 }
 
-/// Draws the veteran wrought-iron lantern post with swaying lantern glow.
+/// Draws the tall (`26px`) wrought-iron veteran lantern post with gently swaying lantern glow.
 pub fn draw_lantern_post(
     canvas: &mut Canvas,
     x: i32,
@@ -1062,58 +1551,59 @@ pub fn draw_lantern_post(
     palette: &ScenePalette,
     frame: usize,
 ) {
-    let top = base_y - 23;
+    let top = base_y - 26;
     let iron_dark = palette.stone_dark;
     let iron_mid = palette.stone_mid;
 
-    // Vertical post + sturdy base
-    canvas.fill_rect(x, top + 2, 2, 22, iron_dark, LayerTag::Prop);
-    canvas.fill_rect(x + 1, top + 2, 1, 21, iron_mid, LayerTag::Prop);
-    canvas.fill_rect(x - 1, base_y - 1, 4, 2, iron_dark, LayerTag::Prop);
+    // Tall vertical wrought-iron post + stepped pedestal base
+    canvas.fill_rect(x, top + 2, 2, 25, iron_dark, LayerTag::Prop);
+    canvas.fill_rect(x + 1, top + 2, 1, 24, iron_mid, LayerTag::Prop);
+    canvas.fill_rect(x - 1, base_y - 2, 4, 2, iron_mid, LayerTag::Prop);
+    canvas.fill_rect(x - 2, base_y - 1, 6, 2, iron_dark, LayerTag::Prop);
 
-    // Compact curved top hook reaching right toward camp (clears pavilion edge cleanly)
-    canvas.fill_rect(x, top + 1, 5, 1, iron_dark, LayerTag::Prop);
-    canvas.set(x + 1, top, iron_mid, LayerTag::Prop);
-    canvas.set(x + 4, top + 2, iron_dark, LayerTag::Prop);
+    // Ornate curved hanging arm reaching right toward the clearing
+    canvas.fill_rect(x, top + 1, 6, 1, iron_dark, LayerTag::Prop);
+    canvas.fill_rect(x + 1, top, 4, 1, iron_mid, LayerTag::Prop);
+    canvas.set(x + 5, top + 2, iron_dark, LayerTag::Prop);
     if ornate {
-        // Scrolled iron bracket detail for elder accounts
         canvas.set(x + 2, top + 3, iron_mid, LayerTag::Prop);
         canvas.set(x + 3, top + 2, iron_mid, LayerTag::Prop);
-        canvas.set(x, top - 1, palette.fire.gold, LayerTag::Prop);
+        canvas.set(x + 2, top + 4, iron_dark, LayerTag::Prop);
+        canvas.fill_rect(x, top - 2, 2, 2, palette.fire.gold, LayerTag::Prop);
+        canvas.set(x, top - 3, palette.fire.core, LayerTag::Prop);
     }
 
-    // Gently swaying lantern housing (period 18)
-    let phase = frame % 18;
+    // Gently swaying lantern housing (period 12, divides 24)
+    let phase = frame % 12;
     let sway: i32 = match phase {
-        3..=7 => 1,
-        12..=16 => -1,
+        2..=5 => 1,
+        8..=11 => -1,
         _ => 0,
     };
-    let lx = x + 2 + sway;
+    let lx = x + 3 + sway;
     let ly = top + 3;
 
-    // Lantern cap & base
+    // Lantern roof, cage bars & bottom plate
+    canvas.fill_rect(lx + 1, ly - 1, 2, 1, iron_mid, LayerTag::Prop);
     canvas.fill_rect(lx, ly, 4, 1, iron_dark, LayerTag::Prop);
-    canvas.fill_rect(lx, ly + 4, 4, 1, iron_dark, LayerTag::Prop);
-    canvas.set(lx, ly + 1, iron_dark, LayerTag::Prop);
-    canvas.set(lx + 3, ly + 1, iron_dark, LayerTag::Prop);
-    canvas.set(lx, ly + 2, iron_dark, LayerTag::Prop);
-    canvas.set(lx + 3, ly + 2, iron_dark, LayerTag::Prop);
-    canvas.set(lx, ly + 3, iron_dark, LayerTag::Prop);
-    canvas.set(lx + 3, ly + 3, iron_dark, LayerTag::Prop);
+    canvas.fill_rect(lx, ly + 5, 4, 1, iron_dark, LayerTag::Prop);
+    for dy in 1..=4 {
+        canvas.set(lx, ly + dy, iron_dark, LayerTag::Prop);
+        canvas.set(lx + 3, ly + dy, iron_dark, LayerTag::Prop);
+    }
 
-    // Warm flickering lantern flame inside glass (period 9)
-    let bright = (frame % 9) < 5;
+    // Warm flickering lantern flame inside glass (period 6, divides 24)
+    let bright = (frame % 6) < 3;
     let inner = if bright {
         palette.fire.core
     } else {
         palette.fire.yellow
     };
-    canvas.fill_rect(lx + 1, ly + 1, 2, 3, palette.fire.gold, LayerTag::Fire);
-    canvas.fill_rect(lx + 1, ly + 2, 2, 1, inner, LayerTag::Fire);
+    canvas.fill_rect(lx + 1, ly + 1, 2, 4, palette.fire.gold, LayerTag::Fire);
+    canvas.fill_rect(lx + 1, ly + 2, 2, 2, inner, LayerTag::Fire);
 }
 
-/// Draws the veteran carved runestone monolith (with pulsing glowing sigils when `glowing`).
+/// Draws the carved `14x30` veteran runestone monolith (with pulsing glowing runes when `glowing`).
 pub fn draw_runestone(
     canvas: &mut Canvas,
     x: i32,
@@ -1123,16 +1613,16 @@ pub fn draw_runestone(
     palette: &ScenePalette,
     frame: usize,
 ) {
-    let height = if elder { 26 } else { 21 };
+    let height = if elder { 29 } else { 24 };
     let top = base_y - height;
     let outline = palette.fire.char_wood;
 
-    // Tapered carved stone monolith body
+    // Chiseled tapered granite monolith body (width 14: x..=x+13)
     for dy in 0..=height {
         let row_y = top + dy;
-        let inset = if dy < 3 { 3 - dy } else { i32::from(dy < 6) };
+        let inset = if dy < 4 { 4 - dy } else { i32::from(dy < 7) };
         let left = x + inset;
-        let right = x + 12 - inset;
+        let right = x + 13 - inset;
         for px in left..=right {
             let color = if px == left || px == right || dy == 0 {
                 outline
@@ -1147,22 +1637,42 @@ pub fn draw_runestone(
         }
     }
 
-    // Weathered crack & mossy base accents
-    canvas.set(x + 3, top + 6, palette.stone_dark, LayerTag::Prop);
-    canvas.set(x + 9, top + 13, palette.stone_dark, LayerTag::Prop);
-    canvas.fill_rect(x + 1, base_y - 2, 4, 2, palette.foliage[1], LayerTag::Prop);
-    canvas.fill_rect(x + 8, base_y - 1, 4, 1, palette.foliage[2], LayerTag::Prop);
+    // Weathered stone cracks & mossy base boulders
+    canvas.draw_line(
+        x + 2,
+        top + 8,
+        x + 4,
+        top + 10,
+        palette.stone_dark,
+        LayerTag::Prop,
+    );
+    canvas.draw_line(
+        x + 10,
+        top + 15,
+        x + 12,
+        top + 17,
+        palette.stone_dark,
+        LayerTag::Prop,
+    );
+    canvas.fill_rect(x + 1, base_y - 2, 5, 3, palette.foliage[1], LayerTag::Prop);
+    canvas.fill_rect(x + 2, base_y - 2, 3, 1, palette.foliage[2], LayerTag::Prop);
+    canvas.fill_rect(x + 9, base_y - 1, 4, 2, palette.foliage[1], LayerTag::Prop);
 
-    // Carved ancient runes down the center column
+    // Pulsing arcane rune color (period 12, divides 24)
     let pulse_t = {
-        let angle = std::f32::consts::TAU * (frame % 18) as f32 / 18.0;
+        let angle = std::f32::consts::TAU * (frame % 12) as f32 / 12.0;
         0.5 + 0.5 * angle.sin()
     };
     let rune_color = if glowing {
-        let mix = (130.0 + pulse_t * 125.0) as u8;
+        let mix = (145.0 + pulse_t * 110.0) as u8;
         palette.stone_dark.lerp(palette.rune_glow, mix)
     } else {
         palette.stone_dark
+    };
+    let rune_core = if glowing && pulse_t > 0.55 {
+        palette.rune_glow.lerp(Rgba8::rgb(245, 255, 255), 130)
+    } else {
+        rune_color
     };
     let rune_tag = if glowing {
         LayerTag::Fire
@@ -1170,80 +1680,111 @@ pub fn draw_runestone(
         LayerTag::Prop
     };
 
-    // Upper rune glyph
+    // Upper diamond-spear rune glyph
     let ry = top + 5;
     canvas.set(x + 6, ry, rune_color, rune_tag);
+    canvas.set(x + 7, ry, rune_color, rune_tag);
     canvas.set(x + 5, ry + 1, rune_color, rune_tag);
-    canvas.set(x + 7, ry + 1, rune_color, rune_tag);
-    canvas.set(x + 6, ry + 2, rune_color, rune_tag);
+    canvas.set(x + 8, ry + 1, rune_color, rune_tag);
+    canvas.set(x + 6, ry + 2, rune_core, rune_tag);
+    canvas.set(x + 7, ry + 2, rune_core, rune_tag);
     canvas.set(x + 6, ry + 3, rune_color, rune_tag);
+    canvas.set(x + 6, ry + 4, rune_color, rune_tag);
 
-    // Middle rune glyph
-    let my = ry + 6;
+    // Middle forked arcane rune glyph
+    let my = ry + 7;
     canvas.set(x + 5, my, rune_color, rune_tag);
-    canvas.set(x + 6, my + 1, rune_color, rune_tag);
-    canvas.set(x + 7, my, rune_color, rune_tag);
+    canvas.set(x + 8, my, rune_color, rune_tag);
+    canvas.set(x + 6, my + 1, rune_core, rune_tag);
+    canvas.set(x + 7, my + 1, rune_core, rune_tag);
     canvas.set(x + 6, my + 2, rune_color, rune_tag);
+    canvas.set(x + 7, my + 2, rune_color, rune_tag);
     canvas.set(x + 5, my + 3, rune_color, rune_tag);
+    canvas.set(x + 8, my + 3, rune_color, rune_tag);
 
-    // Elder bonus third rune glyph
+    // Elder bonus third hearth-star rune glyph
     if elder {
-        let ly = my + 6;
+        let ly = my + 7;
         canvas.set(x + 6, ly, rune_color, rune_tag);
+        canvas.set(x + 7, ly, rune_color, rune_tag);
         canvas.set(x + 5, ly + 1, rune_color, rune_tag);
-        canvas.set(x + 6, ly + 1, rune_color, rune_tag);
-        canvas.set(x + 7, ly + 1, rune_color, rune_tag);
+        canvas.set(x + 6, ly + 1, rune_core, rune_tag);
+        canvas.set(x + 7, ly + 1, rune_core, rune_tag);
+        canvas.set(x + 8, ly + 1, rune_color, rune_tag);
         canvas.set(x + 6, ly + 2, rune_color, rune_tag);
+        canvas.set(x + 7, ly + 2, rune_color, rune_tag);
     }
 }
 
-/// Draws the weathered mossy log with shelf mushrooms (inactivity gap story touch).
+/// Draws the wider weathered `28x8` mossy log with cute red-cap mushrooms & moss patches.
 pub fn draw_mossy_log(canvas: &mut Canvas, x: i32, base_y: i32, palette: &ScenePalette) {
     let outline = palette.fire.char_wood;
-    let top = base_y - 5;
+    let top = base_y - 7;
 
-    // Horizontal fallen timber body (20x6)
-    canvas.fill_rect(x + 1, top, 18, 6, outline, LayerTag::Prop);
-    canvas.fill_rect(x + 2, top + 1, 16, 4, palette.wood_mid, LayerTag::Prop);
-    canvas.fill_rect(x + 2, top + 3, 16, 2, palette.wood_dark, LayerTag::Prop);
-    // Cut end-grain face on right side
-    canvas.fill_rect(x + 17, top + 1, 2, 4, palette.wood_light, LayerTag::Prop);
-    canvas.set(x + 18, top + 2, palette.wood_dark, LayerTag::Prop);
-    // Bark texture notches
+    // Horizontal fallen oak timber body (28x8: x..=x+27, top..=base_y)
+    canvas.fill_rect(x + 1, top + 1, 26, 7, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 2, top + 2, 24, 5, palette.wood_mid, LayerTag::Prop);
+    canvas.fill_rect(x + 2, top + 2, 24, 1, palette.wood_light, LayerTag::Prop);
+    canvas.fill_rect(x + 2, top + 5, 24, 2, palette.wood_dark, LayerTag::Prop);
+    // Cut end-grain spiral on right side
+    canvas.fill_rect(x + 23, top + 2, 3, 5, palette.wood_light, LayerTag::Prop);
+    canvas.fill_rect(x + 24, top + 3, 1, 3, palette.wood_mid, LayerTag::Prop);
+    canvas.set(x + 24, top + 4, palette.wood_dark, LayerTag::Prop);
+    // Bark texture cracks
     canvas.draw_line(
-        x + 4,
-        top + 2,
-        x + 8,
-        top + 2,
+        x + 5,
+        top + 3,
+        x + 10,
+        top + 3,
         palette.wood_dark,
         LayerTag::Prop,
     );
     canvas.draw_line(
-        x + 11,
-        top + 3,
         x + 14,
-        top + 3,
+        top + 4,
+        x + 20,
+        top + 4,
+        palette.wood_dark,
+        LayerTag::Prop,
+    );
+    canvas.draw_line(
+        x + 8,
+        top + 5,
+        x + 12,
+        top + 5,
         palette.wood_dark,
         LayerTag::Prop,
     );
 
-    // Lush moss blanket creeping across top
-    canvas.fill_rect(x + 3, top, 6, 2, palette.foliage[1], LayerTag::Prop);
-    canvas.fill_rect(x + 4, top, 4, 1, palette.foliage[2], LayerTag::Prop);
-    canvas.fill_rect(x + 11, top, 4, 2, palette.foliage[1], LayerTag::Prop);
-    canvas.set(x + 12, top, palette.foliage[2], LayerTag::Prop);
+    // Lush creeping moss blanket along top & crevices
+    canvas.fill_rect(x + 4, top + 1, 8, 2, palette.foliage[1], LayerTag::Prop);
+    canvas.fill_rect(x + 5, top + 1, 6, 1, palette.foliage[2], LayerTag::Prop);
+    canvas.fill_rect(x + 15, top + 1, 6, 2, palette.foliage[1], LayerTag::Prop);
+    canvas.fill_rect(x + 16, top + 1, 4, 1, palette.foliage[2], LayerTag::Prop);
 
-    // Three tiny cozy shelf mushrooms
-    let mush_cap = Rgba8::rgb(236, 212, 168);
-    let mush_stem = Rgba8::rgb(176, 152, 120);
-    canvas.fill_rect(x + 6, top - 1, 2, 1, mush_cap, LayerTag::Prop);
-    canvas.set(x + 6, top, mush_stem, LayerTag::Prop);
-    canvas.fill_rect(x + 13, top - 1, 2, 1, mush_cap, LayerTag::Prop);
-    canvas.set(x + 14, top, mush_stem, LayerTag::Prop);
-    canvas.set(x + 9, top + 4, mush_cap, LayerTag::Prop);
+    // Cute storybook red-cap spotted mushrooms sprouting on & beside the log
+    let cap_red = Rgba8::rgb(214, 64, 54);
+    let cap_spot = Rgba8::rgb(252, 244, 228);
+    let stem_cream = Rgba8::rgb(228, 212, 184);
+
+    // Left cluster mushroom on top of log
+    canvas.fill_rect(x + 6, top - 1, 4, 2, cap_red, LayerTag::Prop);
+    canvas.set(x + 7, top - 1, cap_spot, LayerTag::Prop);
+    canvas.set(x + 9, top, cap_spot, LayerTag::Prop);
+    canvas.fill_rect(x + 7, top + 1, 2, 1, stem_cream, LayerTag::Prop);
+
+    // Right mushroom on top of log
+    canvas.fill_rect(x + 17, top - 1, 3, 2, cap_red, LayerTag::Prop);
+    canvas.set(x + 18, top - 1, cap_spot, LayerTag::Prop);
+    canvas.set(x + 18, top + 1, stem_cream, LayerTag::Prop);
+
+    // Tiny companion toadstool tucked at base
+    canvas.fill_rect(x + 12, top + 5, 3, 1, cap_red, LayerTag::Prop);
+    canvas.set(x + 13, top + 5, cap_spot, LayerTag::Prop);
+    canvas.set(x + 13, top + 6, stem_cream, LayerTag::Prop);
 }
 
-/// Draws the iron cooking tripod & steaming cauldron spanning the fire pit.
+/// Draws the tall iron cooking tripod & steaming cauldron suspended cleanly above the fire core.
 pub fn draw_cooking_tripod(
     canvas: &mut Canvas,
     cx: i32,
@@ -1251,59 +1792,85 @@ pub fn draw_cooking_tripod(
     palette: &ScenePalette,
     frame: usize,
 ) {
-    let apex_y = base_y - 24;
+    let apex_y = base_y - 29;
     let iron_dark = palette.stone_dark;
     let iron_mid = palette.stone_mid;
+    let iron_lit = palette.stone_lit;
 
-    // Tall wide iron tripod legs framing the hearth outside the bright flame core
-    canvas.draw_line(cx - 12, base_y, cx, apex_y, iron_dark, LayerTag::Prop);
-    canvas.draw_line(cx + 12, base_y, cx, apex_y, iron_dark, LayerTag::Prop);
+    // Subtle back tripod leg (behind flames)
+    canvas.draw_line(cx + 5, base_y - 4, cx, apex_y, iron_dark, LayerTag::Prop);
+
+    // Wide sturdy iron tripod legs spanning cx - 17 ..= cx + 17
+    canvas.draw_line(cx - 17, base_y + 1, cx, apex_y, iron_dark, LayerTag::Prop);
+    canvas.draw_line(cx + 17, base_y + 1, cx, apex_y, iron_dark, LayerTag::Prop);
     canvas.draw_line(
-        cx - 11,
-        base_y,
+        cx - 16,
+        base_y + 1,
         cx - 1,
         apex_y + 1,
         iron_mid,
         LayerTag::Prop,
     );
-    // Apex lashing ring
-    canvas.fill_rect(cx - 1, apex_y - 1, 3, 2, iron_mid, LayerTag::Prop);
+    canvas.draw_line(
+        cx + 16,
+        base_y + 1,
+        cx + 1,
+        apex_y + 1,
+        iron_mid,
+        LayerTag::Prop,
+    );
 
-    // Short iron suspension chain lifting kettle cleanly above the blaze core
-    for dy in 1..=3 {
+    // Iron apex lashing ring
+    canvas.fill_rect(cx - 2, apex_y - 1, 5, 2, iron_dark, LayerTag::Prop);
+    canvas.fill_rect(cx - 1, apex_y - 1, 3, 1, iron_lit, LayerTag::Prop);
+
+    // Short suspension chain keeping cauldron suspended cleanly at y = apex_y + 6 ..= apex_y + 12
+    for dy in 1..=5 {
         let link = if dy % 2 == 0 { iron_mid } else { iron_dark };
         canvas.set(cx, apex_y + dy, link, LayerTag::Prop);
     }
 
-    // Sleek cast-iron RPG kettle suspended high above the roaring fire core
-    let pot_y = apex_y + 4;
-    canvas.fill_rect(cx - 4, pot_y, 9, 1, iron_mid, LayerTag::Prop);
-    canvas.fill_rect(cx - 3, pot_y + 1, 7, 3, iron_dark, LayerTag::Prop);
+    // Cast-iron RPG cauldron hanging cleanly ABOVE the main glowing fire core
+    let pot_y = apex_y + 6;
+    // Curved iron handle bail
+    canvas.draw_line(cx - 4, pot_y, cx, pot_y - 2, iron_mid, LayerTag::Prop);
+    canvas.draw_line(cx + 4, pot_y, cx, pot_y - 2, iron_mid, LayerTag::Prop);
+    // Flared kettle rim, rounded iron belly & ember-warmed underside
+    canvas.fill_rect(cx - 5, pot_y, 11, 1, iron_lit, LayerTag::Prop);
+    canvas.fill_rect(cx - 4, pot_y + 1, 9, 4, iron_dark, LayerTag::Prop);
     canvas.fill_rect(
-        cx - 2,
-        pot_y + 4,
-        5,
+        cx - 3,
+        pot_y + 5,
+        7,
         1,
         palette.fire.coal_glow,
         LayerTag::Prop,
     );
-    canvas.set(cx - 2, pot_y + 1, iron_mid, LayerTag::Prop);
+    canvas.fill_rect(cx - 2, pot_y + 6, 5, 1, palette.fire.orange, LayerTag::Prop);
+    // Specular metallic highlight on left side
+    canvas.fill_rect(cx - 3, pot_y + 1, 1, 3, iron_mid, LayerTag::Prop);
 
-    // Subtle rising soup steam wisps (period 9)
-    let steam_phase = frame % 9;
-    let s1_y = pot_y - 1 - (steam_phase as i32 / 3);
-    let s2_y = pot_y - 1 - (((steam_phase + 4) % 9) as i32 / 3);
+    // Gentle rising soup steam wisps (period 8, divides 24)
+    let steam_phase = frame % 8;
+    let s1_y = pot_y - 2 - (steam_phase as i32 / 2);
+    let s2_y = pot_y - 2 - (((steam_phase + 4) % 8) as i32 / 2);
     canvas.blend(
-        cx - 2 + i32::from(steam_phase >= 5),
+        cx - 3 + i32::from(steam_phase >= 4),
         s1_y,
         palette.smoke_tint,
-        130,
+        140,
     );
     canvas.blend(
-        cx + 2 - i32::from(steam_phase < 4),
+        cx + 3 - i32::from(steam_phase < 4),
         s2_y,
         palette.smoke_tint,
-        120,
+        125,
+    );
+    canvas.blend(
+        cx + if (steam_phase % 4) < 2 { -1 } else { 1 },
+        s1_y - 2,
+        palette.smoke_tint,
+        85,
     );
 }
 
@@ -1393,18 +1960,18 @@ pub fn draw_pixel_text(
 #[cfg(test)]
 mod tests {
     use crate::canvas::{Canvas, LayerTag};
-    use crate::model::{Biome, CampTier, HeroClass, PetKind, Season, Theme};
+    use crate::model::{Biome, CampTier, FRAME_COUNT, HeroClass, PetKind, Season, Theme};
     use crate::palette::{Rgba8, class_palette, pet_palette, scene_palette};
     use crate::sprites::{
-        PET_CAT_A, PET_CAT_B, PET_FALCON_A, PET_FALCON_B, PET_FERRIS_A, PET_FERRIS_B, PET_FOX_A,
-        PET_FOX_B, PET_GOPHER_A, PET_GOPHER_B, PET_OWL_A, PET_OWL_B, PET_WOLF_A, PET_WOLF_B,
-        draw_banner, draw_cooking_tripod, draw_hero, draw_lantern_post, draw_mossy_log, draw_pet,
-        draw_pixel_text, draw_runestone, draw_shelter, draw_treasure_chest, draw_weapon_rack,
-        hero_grid,
+        HERO_H, HERO_W, PET_CAT_A, PET_CAT_B, PET_FALCON_A, PET_FALCON_B, PET_FERRIS_A,
+        PET_FERRIS_B, PET_FOX_A, PET_FOX_B, PET_GOPHER_A, PET_GOPHER_B, PET_H, PET_OWL_A,
+        PET_OWL_B, PET_W, PET_WOLF_A, PET_WOLF_B, draw_banner, draw_cooking_tripod, draw_hero,
+        draw_lantern_post, draw_mossy_log, draw_pet, draw_pixel_text, draw_runestone, draw_shelter,
+        draw_treasure_chest, draw_weapon_rack, hero_grid,
     };
 
     #[test]
-    fn all_hero_grids_are_exact_16x20() {
+    fn all_hero_grids_are_exact_24x30() {
         let classes = [
             HeroClass::ForgeKnight,
             HeroClass::ArcaneMage,
@@ -1416,15 +1983,19 @@ mod tests {
         ];
         for class in classes {
             let grid = hero_grid(class);
-            assert_eq!(grid.len(), 20);
+            assert_eq!(grid.len(), HERO_H);
             for (idx, row) in grid.iter().enumerate() {
-                assert_eq!(row.len(), 16, "class {class:?} row {idx} width mismatch");
+                assert_eq!(
+                    row.len(),
+                    HERO_W,
+                    "class {class:?} row {idx} width mismatch"
+                );
             }
         }
     }
 
     #[test]
-    fn all_pet_grids_are_exact_12x10() {
+    fn all_pet_grids_are_exact_18x15() {
         let grids = [
             &PET_FERRIS_A,
             &PET_FERRIS_B,
@@ -1441,10 +2012,14 @@ mod tests {
             &PET_CAT_A,
             &PET_CAT_B,
         ];
-        for grid in grids {
-            assert_eq!(grid.len(), 10);
-            for row in grid {
-                assert_eq!(row.len(), 12);
+        for (grid_idx, grid) in grids.iter().enumerate() {
+            assert_eq!(grid.len(), PET_H);
+            for (row_idx, row) in grid.iter().enumerate() {
+                assert_eq!(
+                    row.len(),
+                    PET_W,
+                    "pet grid {grid_idx} row {row_idx} width mismatch"
+                );
             }
         }
     }
@@ -1463,7 +2038,7 @@ mod tests {
         let accent = Rgba8::rgb(240, 180, 50);
 
         for class in classes {
-            let mut canvas = Canvas::new(40, 40);
+            let mut canvas = Canvas::new(48, 48);
             let pal = class_palette(class, Theme::Dark);
             draw_hero(&mut canvas, 10, 10, class, &pal, accent, 0, false);
             let hero_px = canvas
@@ -1472,16 +2047,16 @@ mod tests {
                 .filter(|&&tag| tag == LayerTag::Hero)
                 .count();
             assert!(
-                hero_px >= 60,
+                hero_px >= 180,
                 "class {class:?} drew too few pixels: {hero_px}"
             );
 
-            let mut rest_canvas = Canvas::new(40, 40);
-            draw_hero(&mut rest_canvas, 10, 10, class, &pal, accent, 29, true);
+            let mut rest_canvas = Canvas::new(48, 48);
+            draw_hero(&mut rest_canvas, 10, 10, class, &pal, accent, 19, true);
             assert!(rest_canvas.tags().contains(&LayerTag::Hero));
 
             let pet = class.default_pet();
-            let mut pet_canvas = Canvas::new(30, 30);
+            let mut pet_canvas = Canvas::new(36, 36);
             let pet_pal = pet_palette(pet, 0, Theme::Dark);
             draw_pet(&mut pet_canvas, 8, 8, pet, &pet_pal, 0);
             let pet_px = pet_canvas
@@ -1489,44 +2064,35 @@ mod tests {
                 .iter()
                 .filter(|&&tag| tag == LayerTag::Pet)
                 .count();
-            assert!(pet_px >= 25, "pet {pet:?} drew too few pixels: {pet_px}");
+            assert!(pet_px >= 80, "pet {pet:?} drew too few pixels: {pet_px}");
         }
     }
 
     #[test]
-    fn hero_and_pet_animations_loop_seamlessly_at_36() {
-        let pal = class_palette(HeroClass::ForgeKnight, Theme::Dark);
+    fn hero_and_pet_animations_loop_seamlessly_at_frame_count() {
+        let pal = class_palette(HeroClass::ArcaneMage, Theme::Dark);
         let accent = Rgba8::rgb(120, 200, 255);
-        let mut h0 = Canvas::new(32, 32);
-        let mut h36 = Canvas::new(32, 32);
+        let mut h0 = Canvas::new(40, 44);
+        let mut h_wrap = Canvas::new(40, 44);
+        draw_hero(&mut h0, 8, 6, HeroClass::ArcaneMage, &pal, accent, 0, false);
         draw_hero(
-            &mut h0,
+            &mut h_wrap,
             8,
             6,
-            HeroClass::ForgeKnight,
+            HeroClass::ArcaneMage,
             &pal,
             accent,
-            0,
+            FRAME_COUNT,
             false,
         );
-        draw_hero(
-            &mut h36,
-            8,
-            6,
-            HeroClass::ForgeKnight,
-            &pal,
-            accent,
-            36,
-            false,
-        );
-        assert_eq!(h0, h36);
+        assert_eq!(h0, h_wrap);
 
-        let pet_pal = pet_palette(PetKind::FerrisCrab, 0, Theme::Dark);
-        let mut p0 = Canvas::new(24, 24);
-        let mut p36 = Canvas::new(24, 24);
-        draw_pet(&mut p0, 6, 6, PetKind::FerrisCrab, &pet_pal, 0);
-        draw_pet(&mut p36, 6, 6, PetKind::FerrisCrab, &pet_pal, 36);
-        assert_eq!(p0, p36);
+        let pet_pal = pet_palette(PetKind::Fox, 0, Theme::Dark);
+        let mut p0 = Canvas::new(32, 32);
+        let mut p_wrap = Canvas::new(32, 32);
+        draw_pet(&mut p0, 6, 6, PetKind::Fox, &pet_pal, 0);
+        draw_pet(&mut p_wrap, 6, 6, PetKind::Fox, &pet_pal, FRAME_COUNT);
+        assert_eq!(p0, p_wrap);
     }
 
     #[test]
@@ -1539,23 +2105,23 @@ mod tests {
             CampTier::AdventurerTent,
             CampTier::GuildPavilion,
         ] {
-            let mut canvas = Canvas::new(160, 96);
-            draw_shelter(&mut canvas, 32, 72, tier, &pal, accent, true);
+            let mut canvas = Canvas::new(280, 104);
+            draw_shelter(&mut canvas, 50, 82, tier, &pal, accent, true);
             assert!(canvas.tags().contains(&LayerTag::Tent));
         }
 
-        let mut canvas = Canvas::new(160, 96);
-        draw_banner(&mut canvas, 44, 73, accent, pal.fire.gold, true, 3);
-        draw_treasure_chest(&mut canvas, 111, 75, true, true, &pal, 1);
-        draw_weapon_rack(&mut canvas, 143, 75, HeroClass::ForgeKnight, &pal);
-        draw_lantern_post(&mut canvas, 10, 74, true, &pal, 4);
-        draw_runestone(&mut canvas, 126, 73, true, true, &pal, 6);
-        draw_mossy_log(&mut canvas, 17, 82, &pal);
-        draw_cooking_tripod(&mut canvas, 80, 74, &pal, 2);
+        let mut canvas = Canvas::new(280, 104);
+        draw_banner(&mut canvas, 80, 82, accent, pal.fire.gold, true, 3);
+        draw_treasure_chest(&mut canvas, 192, 84, true, true, &pal, 1);
+        draw_weapon_rack(&mut canvas, 244, 83, HeroClass::ForgeKnight, &pal);
+        draw_lantern_post(&mut canvas, 14, 82, true, &pal, 4);
+        draw_runestone(&mut canvas, 220, 83, true, true, &pal, 6);
+        draw_mossy_log(&mut canvas, 30, 94, &pal);
+        draw_cooking_tripod(&mut canvas, 140, 83, &pal, 2);
         draw_pixel_text(
             &mut canvas,
             8,
-            86,
+            94,
             "LV.12 FORGE KNIGHT · 42D",
             Rgba8::rgb(247, 234, 208),
             Some(Rgba8::rgb(18, 14, 24)),

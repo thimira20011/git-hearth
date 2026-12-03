@@ -705,7 +705,7 @@ mod tests {
     fn gif_delta_encoding_reconstructs_exact_frames_and_preserves_transparent_corners() {
         let frames = make_framed_animation();
         let scale = 2_u8;
-        let delay = 9_u16;
+        let delay = crate::model::FRAME_DELAY_CS;
 
         let mut gif_bytes = Vec::new();
         encode_gif(&frames, scale, delay, &mut gif_bytes).expect("valid gif encoding");
@@ -773,8 +773,9 @@ mod tests {
 
     #[test]
     fn gif_validation_and_buffered_file_wrappers_work_cleanly() {
+        let delay = crate::model::FRAME_DELAY_CS;
         assert!(matches!(
-            encode_gif(&[], 3, 9, Vec::new()),
+            encode_gif(&[], 3, delay, Vec::new()),
             Err(HearthError::InvalidInput {
                 field: "frames",
                 ..
@@ -783,17 +784,17 @@ mod tests {
 
         let frames = make_framed_animation();
         assert!(matches!(
-            encode_gif(&frames, 0, 9, Vec::new()),
+            encode_gif(&frames, 0, delay, Vec::new()),
             Err(HearthError::InvalidInput { field: "scale", .. })
         ));
         assert!(matches!(
-            encode_gif(&frames, 5, 9, Vec::new()),
+            encode_gif(&frames, 5, delay, Vec::new()),
             Err(HearthError::InvalidInput { field: "scale", .. })
         ));
 
         let mismatched = [Canvas::new(16, 16), Canvas::new(16, 12)];
         assert!(matches!(
-            encode_gif(&mismatched, 2, 9, Vec::new()),
+            encode_gif(&mismatched, 2, delay, Vec::new()),
             Err(HearthError::InvalidInput {
                 field: "frames",
                 ..
@@ -807,7 +808,7 @@ mod tests {
             TempFileGuard(std::env::temp_dir().join(format!("git_hearth_test_{pid}.gif")));
 
         let png_len = write_png_file(&frames[0], 2, &png_guard.0).expect("write png file");
-        let gif_len = write_gif_file(&frames, 2, 9, &gif_guard.0).expect("write gif file");
+        let gif_len = write_gif_file(&frames, 2, delay, &gif_guard.0).expect("write gif file");
         assert!(png_len > 32);
         assert!(gif_len > 32);
         assert_eq!(
@@ -818,5 +819,70 @@ mod tests {
             std::fs::metadata(&gif_guard.0).expect("gif metadata").len(),
             gif_len
         );
+    }
+
+    #[test]
+    fn widescreen_280x104_3x_gif_and_png_encode_cleanly() {
+        use crate::model::{DEFAULT_SCALE, FRAME_DELAY_CS, NATIVE_HEIGHT, NATIVE_WIDTH};
+
+        let bg = Rgba8::from_hex(0x0A_0F_1F);
+        let outer = Rgba8::from_hex(0x1C_23_33);
+        let highlight = Rgba8::from_hex(0x38_47_66);
+        let flame_a = Rgba8::from_hex(0xFF_B8_30);
+        let flame_b = Rgba8::from_hex(0xFF_FC_E0);
+
+        let mut frames = Vec::with_capacity(2);
+        for idx in 0..2 {
+            let mut canvas = Canvas::new(NATIVE_WIDTH, NATIVE_HEIGHT);
+            canvas.clear(bg);
+            let flame = if idx == 0 { flame_a } else { flame_b };
+            canvas.fill_rect(134, 68, 12, 14, flame, LayerTag::Fire);
+            canvas.apply_rounded_frame(outer, highlight);
+            frames.push(canvas);
+        }
+
+        let palette = GlobalPalette::from_frames(&frames);
+        assert!(palette.len() <= 256);
+
+        let mut gif_bytes = Vec::new();
+        encode_gif(&frames, DEFAULT_SCALE, FRAME_DELAY_CS, &mut gif_bytes)
+            .expect("widescreen gif encoding");
+        assert!(gif_bytes.starts_with(b"GIF89a"));
+
+        let mut decode_opts = gif::DecodeOptions::new();
+        decode_opts.set_color_output(gif::ColorOutput::Indexed);
+        let mut decoder = decode_opts
+            .read_info(gif_bytes.as_slice())
+            .expect("valid widescreen gif stream");
+        assert_eq!(decoder.width(), 840);
+        assert_eq!(decoder.height(), 312);
+
+        let first = decoder
+            .read_next_frame()
+            .expect("decode frame 0")
+            .expect("frame 0 present");
+        assert_eq!(first.width, 840);
+        assert_eq!(first.height, 312);
+        assert_eq!(first.delay, FRAME_DELAY_CS);
+
+        let second = decoder
+            .read_next_frame()
+            .expect("decode frame 1")
+            .expect("frame 1 present");
+        assert_eq!(second.left, 134 * 3);
+        assert_eq!(second.top, 68 * 3);
+        assert_eq!(second.width, 12 * 3);
+        assert_eq!(second.height, 14 * 3);
+        assert_eq!(second.delay, FRAME_DELAY_CS);
+        assert!(decoder.read_next_frame().expect("eof check").is_none());
+
+        let mut png_bytes = Vec::new();
+        encode_png(&frames[0], DEFAULT_SCALE, &mut png_bytes).expect("widescreen png encoding");
+        let png_decoder = png::Decoder::new(Cursor::new(png_bytes.as_slice()));
+        let png_reader = png_decoder
+            .read_info()
+            .expect("valid widescreen png header");
+        assert_eq!(png_reader.info().width, 840);
+        assert_eq!(png_reader.info().height, 312);
     }
 }
