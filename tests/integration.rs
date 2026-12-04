@@ -1,4 +1,4 @@
-//! End-to-end integration tests implementing all five verification gates for `git-hearth`.
+//! End-to-end integration tests implementing all six verification gates for `git-hearth`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,6 +14,7 @@ use git_hearth::github::{
 use git_hearth::model::{
     DEFAULT_SCALE, FRAME_COUNT, FRAME_DELAY_CS, NATIVE_HEIGHT, NATIVE_WIDTH, STATIC_HERO_FRAME,
 };
+use git_hearth::rng::fnv1a_64;
 use git_hearth::scene::{render_animation, render_frame, render_static};
 use git_hearth::{
     CampWorld, FormatSelection, GenerateRequest, GitHubStats, HearthError, HeroClass, MockPreset,
@@ -231,10 +232,11 @@ fn gate2_seamless_loop_and_gif_png_decode_roundtrip_preserve_transparency() {
         );
         assert_eq!(frames[STATIC_HERO_FRAME], render_static(&world, theme));
 
-        // PNG decode roundtrip.
+        // PNG decode roundtrip (expand indexed PLTE+tRNS or RGBA8 to exact upscaled RGBA bytes).
         let mut png_bytes = Vec::new();
         encode_png(&frames[STATIC_HERO_FRAME], scale, &mut png_bytes).expect("PNG encode succeeds");
-        let decoder = png::Decoder::new(Cursor::new(&png_bytes));
+        let mut decoder = png::Decoder::new(Cursor::new(&png_bytes));
+        decoder.set_transformations(png::Transformations::EXPAND);
         let mut reader = decoder.read_info().expect("PNG header decodes");
         let mut decoded_png = vec![0_u8; reader.output_buffer_size().expect("buffer size")];
         let info = reader
@@ -485,6 +487,7 @@ fn gate4_offline_graphql_parser_and_calendar_metrics() {
     let tied_stats = GitHubStats {
         username: "tie-breaker".to_owned(),
         account_age_years: 2,
+        account_created: None,
         contributions_last_year: 150,
         total_contributions: 300,
         current_streak: 4,
@@ -579,6 +582,7 @@ fn gate5_end_to_end_generate_assets_and_preview_html() {
             show_hud: true,
             ..WorldOverrides::default()
         },
+        hud_text: None,
         themes: ThemeSelection::Both,
         formats: FormatSelection::Both,
         scale: DEFAULT_SCALE,
@@ -634,4 +638,73 @@ fn gate5_end_to_end_generate_assets_and_preview_html() {
     assert!(html.contains("hearth-dark.png"));
     assert!(html.contains("hearth-light.png"));
     assert!(!html.contains("<script"));
+}
+
+/// Gate 6: Golden frame checksums lock in visual regressions for key presets.
+#[test]
+fn gate6_golden_frame_checksums_detect_unintended_visual_drift() {
+    let date = SimpleDate::new(2026, 6, 15).expect("valid date");
+    let cases = [
+        (
+            MockPreset::RustVeteran,
+            Theme::Dark,
+            0x7601_8c12_78ff_cce8_u64,
+        ),
+        (
+            MockPreset::RustVeteran,
+            Theme::Light,
+            0x71c7_3126_f380_e0a5_u64,
+        ),
+        (
+            MockPreset::PythonMage,
+            Theme::Dark,
+            0xe5ca_7e34_fbb2_d5fd_u64,
+        ),
+        (
+            MockPreset::PythonMage,
+            Theme::Light,
+            0x6b12_ba18_1030_fe6c_u64,
+        ),
+        (
+            MockPreset::GoArtificer,
+            Theme::Dark,
+            0x03b1_cc37_6161_a27d_u64,
+        ),
+        (
+            MockPreset::GoArtificer,
+            Theme::Light,
+            0x42e0_5064_c5e8_ab51_u64,
+        ),
+        (
+            MockPreset::DormantBard,
+            Theme::Dark,
+            0xb4d2_8664_3722_9db6_u64,
+        ),
+        (
+            MockPreset::DormantBard,
+            Theme::Light,
+            0x5eda_5258_6cfe_8a78_u64,
+        ),
+    ];
+
+    let mut mismatches = Vec::new();
+    for (preset, theme, expected_hash) in cases {
+        let stats = mock_stats(preset, None);
+        let world = CampWorld::from_stats(&stats, date, WorldOverrides::default());
+        let frame = render_static(&world, theme);
+        let rgba = frame.upscale_rgba_bytes(1);
+        let actual_hash = fnv1a_64(&rgba);
+        if actual_hash != expected_hash {
+            mismatches.push(format!(
+                "  ({}, {:?}): expected 0x{expected_hash:016x}, got 0x{actual_hash:016x}",
+                preset.slug(),
+                theme
+            ));
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "golden checksum drift detected:\n{}",
+        mismatches.join("\n")
+    );
 }

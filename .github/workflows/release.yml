@@ -3,7 +3,10 @@ name: Release
 on:
   push:
     tags:
-      - "v*"
+      - "v*.*.*"
+  release:
+    types:
+      - published
 
 permissions: {}
 
@@ -13,6 +16,7 @@ env:
 jobs:
   verify:
     name: Verify Release Tag & Tests
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -43,10 +47,10 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run tests
-        run: cargo test --all-targets
+        run: cargo test --workspace --all-targets
 
   build:
     name: Build (${{ matrix.target }})
@@ -195,3 +199,30 @@ jobs:
           draft: true
           files: release-assets/*
           generate_release_notes: true
+
+  floating-major-tag:
+    name: Update Floating Major Tag
+    if: github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Move floating v<major> tag
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Skipping floating major tag update for non-semver tag: ${TAG}"
+            exit 0
+          fi
+          MAJOR_TAG="v${BASH_REMATCH[1]}"
+          echo "Updating floating tag ${MAJOR_TAG} -> ${TAG}"
+          git tag -f "$MAJOR_TAG" "${TAG}^{commit}"
+          git push origin "refs/tags/${MAJOR_TAG}" --force

@@ -30,8 +30,16 @@ inputs:
     description: "Season override: auto, spring, summer, autumn, winter"
     required: false
     default: "auto"
+  hemisphere:
+    description: "Hemisphere for automatic season derivation: north or south"
+    required: false
+    default: "north"
   hero_class:
     description: "Hero class override: auto, forge-knight, arcane-mage, shadow-ranger, sky-artificer, iron-paladin, guild-cleric, wandering-bard"
+    required: false
+    default: "auto"
+  pet:
+    description: "Companion pet override: auto, ferris-crab, owl, fox, gopher, wolf, falcon, camp-cat"
     required: false
     default: "auto"
   scale:
@@ -42,10 +50,30 @@ inputs:
     description: "Enable subtle 3x5 retro RPG nameplate badge (true/false)"
     required: false
     default: "false"
+  hud_text:
+    description: "Optional custom 3x5 HUD label (implies hud=true when non-empty)"
+    required: false
+    default: ""
   no_frame:
     description: "Disable rounded transparent corner mask and 1px diorama border (true/false)"
     required: false
     default: "false"
+  events:
+    description: "Enable deterministic seasonal and GitHub-anniversary Easter eggs (true/false)"
+    required: false
+    default: "true"
+  api_url:
+    description: "Optional custom GitHub GraphQL API endpoint (for GitHub Enterprise Server)"
+    required: false
+    default: ""
+  mock:
+    description: "Optional offline mock preset (bypasses GitHub API; useful for testing)"
+    required: false
+    default: ""
+  stats_json:
+    description: "Optional repository path to write resolved GitHubStats and CampWorld JSON"
+    required: false
+    default: ""
   output_dir:
     description: "Output directory inside the repository"
     required: false
@@ -62,6 +90,10 @@ inputs:
     description: "Git commit message when commit is enabled"
     required: false
     default: "chore(hearth): update campfire scene"
+  build_from_source:
+    description: "Skip prebuilt release download and compile git-hearth from source (useful for forks and CI testing)"
+    required: false
+    default: "false"
 
 outputs:
   dark_gif:
@@ -76,6 +108,33 @@ outputs:
   light_png:
     description: "Path to generated light-theme PNG (if rendered)"
     value: ${{ steps.render.outputs.light_png }}
+  stats_json:
+    description: "Path to generated stats JSON file (if requested via stats_json input)"
+    value: ${{ steps.render.outputs.stats_json }}
+  hero_class:
+    description: "Resolved RPG hero class slug (e.g. forge-knight)"
+    value: ${{ steps.render.outputs.hero_class }}
+  pet:
+    description: "Resolved companion pet slug (e.g. ferris-crab)"
+    value: ${{ steps.render.outputs.pet }}
+  biome:
+    description: "Resolved biome slug (e.g. autumn-woods)"
+    value: ${{ steps.render.outputs.biome }}
+  season:
+    description: "Resolved season slug (e.g. summer)"
+    value: ${{ steps.render.outputs.season }}
+  fire_tier:
+    description: "Resolved campfire flame tier slug (e.g. blaze)"
+    value: ${{ steps.render.outputs.fire_tier }}
+  camp_tier:
+    description: "Resolved camp shelter tier slug (e.g. guild-pavilion)"
+    value: ${{ steps.render.outputs.camp_tier }}
+  rpg_level:
+    description: "Resolved RPG level (1..99)"
+    value: ${{ steps.render.outputs.rpg_level }}
+  current_streak:
+    description: "Current GitHub contribution streak in days"
+    value: ${{ steps.render.outputs.current_streak }}
 
 runs:
   using: "composite"
@@ -85,10 +144,11 @@ runs:
       shell: bash
       env:
         RELEASE_REPO: "thimira20011/git-hearth"
+        BUILD_FROM_SOURCE: ${{ inputs.build_from_source }}
       run: |
         set -euo pipefail
 
-        VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$GITHUB_ACTION_PATH/Cargo.toml" | head -n 1)"
+        VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$GITHUB_ACTION_PATH/Cargo.toml" | head -n 1 | tr -d '\r')"
         if [ -z "$VERSION" ]; then
           echo "::error::Failed to read version from $GITHUB_ACTION_PATH/Cargo.toml"
           exit 1
@@ -123,7 +183,9 @@ runs:
         mkdir -p "$BIN_DIR"
         BIN_PATH=""
 
-        if [ -n "$TARGET" ]; then
+        if [ "$BUILD_FROM_SOURCE" = "true" ]; then
+          echo "build_from_source=true; compiling git-hearth from source"
+        elif [ -n "$TARGET" ]; then
           ARCHIVE="git-hearth-${TAG}-${TARGET}.${EXT}"
           BASE_URL="https://github.com/${RELEASE_REPO}/releases/download/${TAG}"
           ARCHIVE_PATH="${BIN_DIR}/${ARCHIVE}"
@@ -134,7 +196,7 @@ runs:
             && curl -fsSL --retry 3 --retry-delay 2 -o "$SHA_PATH" "${BASE_URL}/${ARCHIVE}.sha256"; then
             echo "Verifying SHA-256 checksum for ${ARCHIVE}..."
             (
-              cd "$BIN_DIR"
+              cd "$BIN_DIR" || exit 1
               if command -v sha256sum >/dev/null 2>&1; then
                 sha256sum -c "${ARCHIVE}.sha256"
               elif command -v shasum >/dev/null 2>&1; then
@@ -190,14 +252,24 @@ runs:
         HEARTH_FORMAT: ${{ inputs.format }}
         HEARTH_BIOME: ${{ inputs.biome }}
         HEARTH_SEASON: ${{ inputs.season }}
+        HEARTH_HEMISPHERE: ${{ inputs.hemisphere }}
         HEARTH_CLASS: ${{ inputs.hero_class }}
+        HEARTH_PET: ${{ inputs.pet }}
         HEARTH_SCALE: ${{ inputs.scale }}
         HEARTH_HUD: ${{ inputs.hud }}
+        HEARTH_HUD_TEXT: ${{ inputs.hud_text }}
         HEARTH_NO_FRAME: ${{ inputs.no_frame }}
+        HEARTH_EVENTS: ${{ inputs.events }}
+        HEARTH_API_URL: ${{ inputs.api_url }}
+        HEARTH_MOCK: ${{ inputs.mock }}
+        HEARTH_STATS_JSON: ${{ inputs.stats_json }}
         HEARTH_OUTPUT_DIR: ${{ inputs.output_dir }}
         HEARTH_PREFIX: ${{ inputs.prefix }}
       run: |
         set -euo pipefail
+
+        TEMP_STATS_JSON="${RUNNER_TEMP}/git-hearth-stats.json"
+        STATS_TARGET="${HEARTH_STATS_JSON:-$TEMP_STATS_JSON}"
 
         args=(
           generate
@@ -206,18 +278,33 @@ runs:
           --format "$HEARTH_FORMAT"
           --biome "$HEARTH_BIOME"
           --season "$HEARTH_SEASON"
+          --hemisphere "$HEARTH_HEMISPHERE"
           --class "$HEARTH_CLASS"
+          --pet "$HEARTH_PET"
           --scale "$HEARTH_SCALE"
           --output-dir "$HEARTH_OUTPUT_DIR"
           --prefix "$HEARTH_PREFIX"
+          --stats-json "$STATS_TARGET"
           --verbose
         )
 
+        if [ -n "$HEARTH_MOCK" ]; then
+          args+=(--mock "$HEARTH_MOCK")
+        fi
+        if [ -n "$HEARTH_API_URL" ]; then
+          args+=(--api-url "$HEARTH_API_URL")
+        fi
         if [ "$HEARTH_HUD" = "true" ]; then
           args+=(--hud)
         fi
+        if [ -n "$HEARTH_HUD_TEXT" ]; then
+          args+=(--hud-text "$HEARTH_HUD_TEXT")
+        fi
         if [ "$HEARTH_NO_FRAME" = "true" ]; then
           args+=(--no-frame)
+        fi
+        if [ "$HEARTH_EVENTS" = "false" ]; then
+          args+=(--no-events)
         fi
 
         "$BIN_PATH" "${args[@]}"
@@ -227,10 +314,53 @@ runs:
         LIGHT_GIF="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.gif"
         LIGHT_PNG="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.png"
 
-        [ -f "$DARK_GIF" ] && echo "dark_gif=${DARK_GIF}" >> "$GITHUB_OUTPUT" || echo "dark_gif=" >> "$GITHUB_OUTPUT"
-        [ -f "$DARK_PNG" ] && echo "dark_png=${DARK_PNG}" >> "$GITHUB_OUTPUT" || echo "dark_png=" >> "$GITHUB_OUTPUT"
-        [ -f "$LIGHT_GIF" ] && echo "light_gif=${LIGHT_GIF}" >> "$GITHUB_OUTPUT" || echo "light_gif=" >> "$GITHUB_OUTPUT"
-        [ -f "$LIGHT_PNG" ] && echo "light_png=${LIGHT_PNG}" >> "$GITHUB_OUTPUT" || echo "light_png=" >> "$GITHUB_OUTPUT"
+        {
+          if [ -f "$DARK_GIF" ]; then echo "dark_gif=${DARK_GIF}"; else echo "dark_gif="; fi
+          if [ -f "$DARK_PNG" ]; then echo "dark_png=${DARK_PNG}"; else echo "dark_png="; fi
+          if [ -f "$LIGHT_GIF" ]; then echo "light_gif=${LIGHT_GIF}"; else echo "light_gif="; fi
+          if [ -f "$LIGHT_PNG" ]; then echo "light_png=${LIGHT_PNG}"; else echo "light_png="; fi
+          if [ -n "$HEARTH_STATS_JSON" ] && [ -f "$HEARTH_STATS_JSON" ]; then
+            echo "stats_json=${HEARTH_STATS_JSON}"
+          else
+            echo "stats_json="
+          fi
+        } >> "$GITHUB_OUTPUT"
+
+        extract_world_field() {
+          awk -v key="$1" '
+            /^  "world": \{/ { in_world = 1; next }
+            in_world && /^  \}/ { in_world = 0 }
+            in_world && $0 ~ "^    \"" key "\":" {
+              val = $0
+              sub(/^    "[^"]+": /, "", val)
+              sub(/,$/, "", val)
+              gsub(/^"|"$/, "", val)
+              gsub(/\r/, "", val)
+              print val
+              exit
+            }
+          ' "$STATS_TARGET"
+        }
+
+        WORLD_CLASS="$(extract_world_field hero_class)"
+        WORLD_PET="$(extract_world_field pet)"
+        WORLD_BIOME="$(extract_world_field biome)"
+        WORLD_SEASON="$(extract_world_field season)"
+        WORLD_FIRE="$(extract_world_field fire_tier)"
+        WORLD_CAMP="$(extract_world_field camp_tier)"
+        WORLD_LEVEL="$(extract_world_field rpg_level)"
+        WORLD_STREAK="$(extract_world_field current_streak)"
+
+        {
+          echo "hero_class=${WORLD_CLASS}"
+          echo "pet=${WORLD_PET}"
+          echo "biome=${WORLD_BIOME}"
+          echo "season=${WORLD_SEASON}"
+          echo "fire_tier=${WORLD_FIRE}"
+          echo "camp_tier=${WORLD_CAMP}"
+          echo "rpg_level=${WORLD_LEVEL}"
+          echo "current_streak=${WORLD_STREAK}"
+        } >> "$GITHUB_OUTPUT"
 
         WIDTH=$((280 * HEARTH_SCALE))
         HEIGHT=$((104 * HEARTH_SCALE))
@@ -239,7 +369,8 @@ runs:
           echo "## git-hearth Render Summary"
           echo ""
           echo "- **User:** \`@${HEARTH_USER}\`"
-          echo "- **Options:** theme=\`${HEARTH_THEME}\`, format=\`${HEARTH_FORMAT}\`, biome=\`${HEARTH_BIOME}\`, season=\`${HEARTH_SEASON}\`, class=\`${HEARTH_CLASS}\`, scale=\`${HEARTH_SCALE}x\` (${WIDTH}x${HEIGHT})"
+          echo "- **World:** class=\`${WORLD_CLASS}\`, pet=\`${WORLD_PET}\`, biome=\`${WORLD_BIOME}\`, season=\`${WORLD_SEASON}\`, fire=\`${WORLD_FIRE}\`, camp=\`${WORLD_CAMP}\`, lv=\`${WORLD_LEVEL}\`, streak=\`${WORLD_STREAK}d\`"
+          echo "- **Options:** theme=\`${HEARTH_THEME}\`, format=\`${HEARTH_FORMAT}\`, hemisphere=\`${HEARTH_HEMISPHERE}\`, scale=\`${HEARTH_SCALE}x\` (${WIDTH}x${HEIGHT})"
           echo ""
           echo "| Asset | Format | Size |"
           echo "| --- | --- | --- |"
@@ -261,6 +392,7 @@ runs:
       env:
         HEARTH_OUTPUT_DIR: ${{ inputs.output_dir }}
         HEARTH_PREFIX: ${{ inputs.prefix }}
+        HEARTH_STATS_JSON: ${{ inputs.stats_json }}
         COMMIT_MESSAGE: ${{ inputs.commit_message }}
       run: |
         set -euo pipefail
@@ -275,6 +407,9 @@ runs:
           "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.gif"
           "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.png"
         )
+        if [ -n "$HEARTH_STATS_JSON" ]; then
+          files+=("$HEARTH_STATS_JSON")
+        fi
         existing=()
         for file in "${files[@]}"; do
           if [ -f "$file" ]; then
@@ -296,7 +431,7 @@ runs:
         git commit -m "$COMMIT_MESSAGE"
 
         for attempt in 1 2 3; do
-          if git push; then
+          if git push origin HEAD; then
             exit 0
           fi
           if [ "$attempt" -lt 3 ]; then

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>git-hearth · Interactive 16-bit GitHub Campfire Playground</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="brand">
+        <span class="spark" aria-hidden="true">🔥</span>
+        <div>
+          <h1>git-hearth</h1>
+          <p>Interactive 16-bit pixel RPG campfire playground — powered locally in your browser by Rust + WebAssembly.</p>
+        </div>
+      </div>
+      <div class="hero-links">
+        <a class="btn btn-ghost" href="https://github.com/thimira20011/git-hearth" target="_blank" rel="noopener">GitHub Repo</a>
+        <a class="btn btn-ghost" href="https://github.com/thimira20011/git-hearth/releases" target="_blank" rel="noopener">Releases</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="controls" aria-label="Campfire configuration">
+      <section class="group">
+        <h2>Profile Source</h2>
+        <div class="field">
+          <label for="username">GitHub Username</label>
+          <div class="inline-row">
+            <input id="username" type="text" placeholder="e.g. torvalds" autocomplete="off" />
+            <button id="load-github" class="btn btn-primary" type="button">Load</button>
+          </div>
+          <p class="hint">Uses public GitHub REST API (or pick an instant offline preset below).</p>
+        </div>
+        <div class="field">
+          <label for="preset">Showcase Preset</label>
+          <select id="preset">
+            <option value="rust-veteran">rust-veteran — Forge Knight + Ferris Crab</option>
+            <option value="python-mage">python-mage — Arcane Mage + Owl</option>
+            <option value="js-ranger">js-ranger — Shadow Ranger + Fox</option>
+            <option value="go-artificer">go-artificer — Sky Artificer + Gopher</option>
+            <option value="cpp-paladin">cpp-paladin — Iron Paladin + Wolf</option>
+            <option value="java-cleric">java-cleric — Guild Cleric + Falcon</option>
+            <option value="newcomer">newcomer — First-Year Bedroll Camp</option>
+            <option value="dormant-bard">dormant-bard — Resting Bard + Camp Cat</option>
+            <option value="eternal-legend">eternal-legend — 12y Elder Eternal Flame</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="group">
+        <h2>World Overrides</h2>
+        <div class="grid-2">
+          <div class="field">
+            <label for="biome">Biome</label>
+            <select id="biome">
+              <option value="auto">auto</option>
+              <option value="forest-clearing">forest-clearing</option>
+              <option value="pine-snow">pine-snow</option>
+              <option value="autumn-woods">autumn-woods</option>
+              <option value="arcane-ruins">arcane-ruins</option>
+              <option value="coastal-cliff">coastal-cliff</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="season">Season</label>
+            <select id="season">
+              <option value="auto">auto</option>
+              <option value="spring">spring</option>
+              <option value="summer">summer</option>
+              <option value="autumn">autumn</option>
+              <option value="winter">winter</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="hemisphere">Hemisphere</label>
+            <select id="hemisphere">
+              <option value="north">north</option>
+              <option value="south">south</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="date">Reference Date</label>
+            <input id="date" type="date" />
+          </div>
+          <div class="field">
+            <label for="hero-class">Hero Class</label>
+            <select id="hero-class">
+              <option value="auto">auto</option>
+              <option value="forge-knight">forge-knight</option>
+              <option value="arcane-mage">arcane-mage</option>
+              <option value="shadow-ranger">shadow-ranger</option>
+              <option value="sky-artificer">sky-artificer</option>
+              <option value="iron-paladin">iron-paladin</option>
+              <option value="guild-cleric">guild-cleric</option>
+              <option value="wandering-bard">wandering-bard</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="pet">Companion Pet</label>
+            <select id="pet">
+              <option value="auto">auto</option>
+              <option value="ferris-crab">ferris-crab</option>
+              <option value="owl">owl</option>
+              <option value="fox">fox</option>
+              <option value="gopher">gopher</option>
+              <option value="wolf">wolf</option>
+              <option value="falcon">falcon</option>
+              <option value="camp-cat">camp-cat</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section class="group">
+        <h2>Display &amp; HUD</h2>
+        <div class="grid-2">
+          <div class="field">
+            <label for="scale">Upscale Factor</label>
+            <select id="scale">
+              <option value="2">2× (560×208)</option>
+              <option value="3" selected>3× (840×312)</option>
+              <option value="4">4× (1120×416)</option>
+              <option value="1">1× (280×104)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="hud-text">Custom HUD Text</label>
+            <input id="hud-text" type="text" maxlength="50" placeholder="Optional badge text" />
+          </div>
+        </div>
+        <div class="checks">
+          <label class="check"><input id="hud" type="checkbox" /> Show 3×5 RPG HUD</label>
+          <label class="check"><input id="framed" type="checkbox" checked /> Rounded diorama frame</label>
+          <label class="check"><input id="events" type="checkbox" checked /> Seasonal / anniversary events</label>
+        </div>
+      </section>
+
+      <div id="status" class="status" role="status" aria-live="polite">Loading WebAssembly renderer…</div>
+    </aside>
+
+    <section class="stage">
+      <div id="world-pills" class="pills" aria-label="Resolved world traits"></div>
+
+      <article class="preview-card preview-dark">
+        <div class="card-head">
+          <h2>GitHub Dark <code>#0d1117</code></h2>
+          <div class="card-actions">
+            <span id="dark-meta" class="meta-size">—</span>
+            <button id="download-dark-gif" class="btn btn-sm" type="button">GIF</button>
+            <button id="download-dark-png" class="btn btn-sm" type="button">PNG</button>
+          </div>
+        </div>
+        <div class="img-wrap">
+          <img id="preview-dark" alt="git-hearth dark theme campfire banner" />
+        </div>
+      </article>
+
+      <article class="preview-card preview-light">
+        <div class="card-head">
+          <h2>GitHub Light <code>#ffffff</code></h2>
+          <div class="card-actions">
+            <span id="light-meta" class="meta-size">—</span>
+            <button id="download-light-gif" class="btn btn-sm" type="button">GIF</button>
+            <button id="download-light-png" class="btn btn-sm" type="button">PNG</button>
+          </div>
+        </div>
+        <div class="img-wrap">
+          <img id="preview-light" alt="git-hearth light theme campfire banner" />
+        </div>
+      </article>
+
+      <article class="snippet-card">
+        <div class="card-head">
+          <h2>Copy to Your Profile Repo</h2>
+          <div class="tabs">
+            <button id="tab-workflow" class="tab active" type="button">.github/workflows/hearth.yml</button>
+            <button id="tab-readme" class="tab" type="button">README.md</button>
+            <button id="copy-snippet" class="btn btn-primary btn-sm" type="button">Copy</button>
+          </div>
+        </div>
+        <pre><code id="snippet-code"></code></pre>
+      </article>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

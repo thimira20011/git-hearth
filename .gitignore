@@ -12,6 +12,8 @@ Thumbs.db
 # Local scratch previews & generated outputs at repo root
 /out/
 /preview/
+/gallery/
+/web/pkg/
 /hearth-*.gif
 /hearth-*.png
 /preview.html

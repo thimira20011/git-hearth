@@ -13,6 +13,7 @@ pub mod canvas;
 pub mod encode;
 pub mod error;
 pub mod github;
+pub mod languages;
 pub mod model;
 pub mod palette;
 pub mod rng;
@@ -23,8 +24,8 @@ pub mod sprites;
 pub use error::{HearthError, OutputFormat, Result};
 #[doc(inline)]
 pub use model::{
-    AuroraLevel, Biome, CampTier, CampWorld, FireTier, GitHubStats, HeroClass, MockPreset, PetKind,
-    Season, SimpleDate, Theme, VeteranTier, WorldOverrides,
+    AuroraLevel, Biome, CampTier, CampWorld, FireTier, GitHubStats, Hemisphere, HeroClass,
+    MockPreset, PetKind, Season, SimpleDate, SpecialEvent, Theme, VeteranTier, WorldOverrides,
 };
 
 /// Theme selection mode for high-level batch generation.
@@ -82,8 +83,10 @@ pub struct GenerateRequest {
     pub stats: GitHubStats,
     /// Explicit UTC calendar date used for deterministic season and age calculations.
     pub reference_date: SimpleDate,
-    /// Optional manual biome, season, class, frame, and HUD overrides.
+    /// Optional manual biome, season, class, pet, frame, events, and HUD overrides.
     pub overrides: WorldOverrides,
+    /// Optional custom HUD label (automatically enables HUD display when `Some` and non-empty).
+    pub hud_text: Option<String>,
     /// Theme(s) to render.
     pub themes: ThemeSelection,
     /// Image format(s) to render.
@@ -137,7 +140,8 @@ pub fn generate_assets(request: &GenerateRequest) -> Result<GenerateReport> {
     validate_prefix(&request.prefix)?;
     fs::create_dir_all(&request.output_dir)?;
 
-    let world = CampWorld::from_stats(&request.stats, request.reference_date, request.overrides);
+    let world = CampWorld::from_stats(&request.stats, request.reference_date, request.overrides)
+        .with_hud_text(request.hud_text.clone());
     let themes = request.themes.themes();
     let format_count =
         usize::from(request.formats.includes_gif()) + usize::from(request.formats.includes_png());
@@ -218,6 +222,98 @@ pub fn write_preview_html(report: &GenerateReport, output_path: &Path) -> Result
 
     let base_dir = output_path.parent();
     let html = render_preview_html(report, base_dir);
+    fs::write(output_path, html.as_bytes())?;
+    Ok(html.len() as u64)
+}
+
+/// Writes a standalone, zero-JavaScript `gallery.html` comparing multiple presets side-by-side
+/// on GitHub Dark (`#0d1117`) and GitHub Light (`#ffffff`) backgrounds.
+///
+/// # Errors
+///
+/// Returns [`HearthError::Io`] if creating parent directories or writing the HTML file fails.
+pub fn write_gallery_html(entries: &[(&str, &GenerateReport)], output_path: &Path) -> Result<u64> {
+    if let Some(parent) = output_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)?;
+    }
+
+    let base_dir = output_path.parent();
+    let mut html = String::with_capacity(8192);
+    html.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n");
+    html.push_str("  <meta charset=\"utf-8\" />\n");
+    html.push_str("  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n");
+    html.push_str("  <title>git-hearth showcase gallery</title>\n");
+    html.push_str("  <style>\n");
+    html.push_str(PREVIEW_CSS);
+    html.push_str("    .preset-section { max-width: 900px; margin: 0 auto 28px; display: flex; flex-direction: column; gap: 12px; }\n");
+    html.push_str("    .preset-section h2 { margin: 0; font-size: 17px; }\n");
+    html.push_str("  </style>\n</head>\n<body>\n");
+    html.push_str("  <header>\n");
+    html.push_str("    <h1>git-hearth showcase gallery</h1>\n");
+    let _ = writeln!(
+        html,
+        "    <div class=\"meta\"><span class=\"pill\">{} presets</span></div>",
+        entries.len()
+    );
+    html.push_str("  </header>\n  <main>\n");
+
+    for &(label, report) in entries {
+        let world = &report.world;
+        let escaped_label = escape_html(label);
+        let escaped_class = escape_html(world.hero_class.display_name());
+        html.push_str("    <section class=\"preset-section\">\n");
+        let _ = writeln!(html, "      <h2>{escaped_label}</h2>");
+        html.push_str("      <div class=\"meta\">\n");
+        let _ = writeln!(html, "        <span class=\"pill\">{escaped_class}</span>");
+        let _ = writeln!(
+            html,
+            "        <span class=\"pill\">Pet: {}</span>",
+            world.pet
+        );
+        let _ = writeln!(
+            html,
+            "        <span class=\"pill\">Biome: {}</span>",
+            world.biome
+        );
+        let _ = writeln!(
+            html,
+            "        <span class=\"pill\">Season: {}</span>",
+            world.season
+        );
+        let _ = writeln!(
+            html,
+            "        <span class=\"pill\">Fire: {}</span>",
+            world.fire_tier
+        );
+        let _ = writeln!(
+            html,
+            "        <span class=\"pill\">Lv.{}</span>",
+            world.rpg_level
+        );
+        html.push_str("      </div>\n");
+        write_theme_panel(
+            &mut html,
+            "GitHub Dark (#0d1117)",
+            "panel-dark",
+            Theme::Dark,
+            &report.artifacts,
+            base_dir,
+        );
+        write_theme_panel(
+            &mut html,
+            "GitHub Light (#ffffff)",
+            "panel-light",
+            Theme::Light,
+            &report.artifacts,
+            base_dir,
+        );
+        html.push_str("    </section>\n");
+    }
+
+    html.push_str("  </main>\n</body>\n</html>\n");
     fs::write(output_path, html.as_bytes())?;
     Ok(html.len() as u64)
 }
@@ -496,6 +592,7 @@ mod tests {
             stats,
             reference_date: date,
             overrides: WorldOverrides::default(),
+            hud_text: None,
             themes: ThemeSelection::Dark,
             formats: FormatSelection::Png,
             scale: 5,

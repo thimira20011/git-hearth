@@ -8,13 +8,14 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use git_hearth::model::DEFAULT_SCALE;
 use git_hearth::{
     Biome, CampWorld, FormatSelection, GenerateReport, GenerateRequest, GeneratedArtifact,
-    GitHubStats, HeroClass, MockPreset, OutputFormat, Season, SimpleDate, Theme, ThemeSelection,
-    WorldOverrides, generate_assets, github, write_preview_html,
+    GitHubStats, Hemisphere, HeroClass, MockPreset, OutputFormat, PetKind, Season, SimpleDate,
+    Theme, ThemeSelection, WorldOverrides, generate_assets, github, write_gallery_html,
+    write_preview_html,
 };
 
 #[derive(Debug, Parser)]
@@ -32,9 +33,60 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Commands {
     /// Fetch GitHub stats (or use a mock preset) and render campfire assets.
-    Generate(GenerateArgs),
+    Generate(Box<GenerateArgs>),
+    /// Render all 9 built-in presets plus a combined Dark/Light `gallery.html` sheet.
+    Gallery(GalleryArgs),
     /// List built-in offline mock presets for previews and testing.
     Presets,
+}
+
+#[derive(Debug, Args)]
+struct GalleryArgs {
+    /// Destination directory where all preset assets and `gallery.html` are written.
+    #[arg(
+        short = 'o',
+        long = "output-dir",
+        default_value = "gallery",
+        value_name = "DIR"
+    )]
+    output_dir: PathBuf,
+
+    /// Theme(s) to render for each preset.
+    #[arg(long, value_enum, default_value_t = CliTheme::Both)]
+    theme: CliTheme,
+
+    /// Image format(s) to render for each preset.
+    #[arg(long, value_enum, default_value_t = CliFormat::Gif)]
+    format: CliFormat,
+
+    /// Explicit reference date (`YYYY-MM-DD`) for deterministic gallery snapshots.
+    #[arg(long, value_name = "YYYY-MM-DD")]
+    date: Option<SimpleDate>,
+
+    /// Nearest-neighbor integer upscale factor (`1..=4`; `3` = 840x312).
+    #[arg(
+        long,
+        default_value_t = DEFAULT_SCALE,
+        value_parser = clap::value_parser!(u8).range(1..=4),
+        value_name = "N"
+    )]
+    scale: u8,
+
+    /// Draw the 3x5 retro RPG nameplate on every gallery card.
+    #[arg(long)]
+    hud: bool,
+
+    /// Disable the rounded transparent corner mask and 1px diorama border.
+    #[arg(long = "no-frame")]
+    no_frame: bool,
+
+    /// Disable deterministic seasonal and GitHub-anniversary Easter eggs.
+    #[arg(long = "no-events")]
+    no_events: bool,
+
+    /// Print per-preset asset sizes to `stderr`.
+    #[arg(short = 'v', long)]
+    verbose: bool,
 }
 
 #[derive(Debug, Args)]
@@ -52,6 +104,10 @@ struct GenerateArgs {
     )]
     token: Option<String>,
 
+    /// Custom GitHub GraphQL API endpoint (for GitHub Enterprise Server).
+    #[arg(long = "api-url", env = "GITHUB_GRAPHQL_URL", value_name = "URL")]
+    api_url: Option<String>,
+
     /// Theme(s) to render.
     #[arg(long, value_enum, default_value_t = CliTheme::Both)]
     theme: CliTheme,
@@ -68,13 +124,25 @@ struct GenerateArgs {
     #[arg(long, value_enum, default_value_t = CliSeason::Auto)]
     season: CliSeason,
 
-    /// Override hero class and paired companion pet.
+    /// Geographic hemisphere used when `--season auto` derives calendar season.
+    #[arg(long, value_enum, default_value_t = CliHemisphere::North)]
+    hemisphere: CliHemisphere,
+
+    /// Override hero class (and its default companion pet unless `--pet` is also set).
     #[arg(long = "class", value_enum, default_value_t = CliHeroClass::Auto)]
     hero_class: CliHeroClass,
+
+    /// Override companion pet independently of hero class.
+    #[arg(long, value_enum, default_value_t = CliPet::Auto)]
+    pet: CliPet,
 
     /// Offline showcase preset bypassing GitHub API calls.
     #[arg(long, value_enum, value_name = "PRESET")]
     mock: Option<CliMockPreset>,
+
+    /// Load previously exported `--stats-json` (or raw `GitHubStats`) offline without API calls.
+    #[arg(long = "from-stats-json", value_name = "PATH", conflicts_with = "mock")]
+    from_stats_json: Option<PathBuf>,
 
     /// Explicit reference date (`YYYY-MM-DD`) for deterministic CI and snapshots.
     #[arg(long, value_name = "YYYY-MM-DD")]
@@ -93,9 +161,17 @@ struct GenerateArgs {
     #[arg(long)]
     hud: bool,
 
+    /// Custom text for the 3x5 retro RPG nameplate (implies `--hud`).
+    #[arg(long = "hud-text", value_name = "TEXT")]
+    hud_text: Option<String>,
+
     /// Disable the rounded transparent corner mask and 1px diorama border.
     #[arg(long = "no-frame")]
     no_frame: bool,
+
+    /// Disable deterministic seasonal and GitHub-anniversary Easter eggs.
+    #[arg(long = "no-events")]
+    no_events: bool,
 
     /// Destination directory (created automatically if missing).
     #[arg(
@@ -229,6 +305,48 @@ impl From<CliHeroClass> for Option<HeroClass> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliHemisphere {
+    North,
+    South,
+}
+
+impl From<CliHemisphere> for Hemisphere {
+    fn from(value: CliHemisphere) -> Self {
+        match value {
+            CliHemisphere::North => Self::North,
+            CliHemisphere::South => Self::South,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliPet {
+    Auto,
+    FerrisCrab,
+    Owl,
+    Fox,
+    Gopher,
+    Wolf,
+    Falcon,
+    CampCat,
+}
+
+impl From<CliPet> for Option<PetKind> {
+    fn from(value: CliPet) -> Self {
+        match value {
+            CliPet::Auto => None,
+            CliPet::FerrisCrab => Some(PetKind::FerrisCrab),
+            CliPet::Owl => Some(PetKind::Owl),
+            CliPet::Fox => Some(PetKind::Fox),
+            CliPet::Gopher => Some(PetKind::Gopher),
+            CliPet::Wolf => Some(PetKind::Wolf),
+            CliPet::Falcon => Some(PetKind::Falcon),
+            CliPet::CampCat => Some(PetKind::CampCat),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum CliMockPreset {
     RustVeteran,
     PythonMage,
@@ -290,8 +408,55 @@ fn run() -> Result<()> {
             print_presets();
             Ok(())
         }
-        Commands::Generate(args) => run_generate(args),
+        Commands::Generate(args) => run_generate(*args),
+        Commands::Gallery(args) => run_gallery(&args),
     }
+}
+
+fn run_gallery(args: &GalleryArgs) -> Result<()> {
+    let reference_date = args.date.unwrap_or_else(SimpleDate::today_utc);
+    let themes: ThemeSelection = args.theme.into();
+    let formats: FormatSelection = args.format.into();
+
+    let mut rendered: Vec<(&'static str, GenerateReport)> =
+        Vec::with_capacity(MockPreset::all().len());
+    for &preset in MockPreset::all() {
+        let stats = github::mock_stats(preset, None);
+        let request = GenerateRequest {
+            stats,
+            reference_date,
+            overrides: WorldOverrides {
+                framed: !args.no_frame,
+                show_hud: args.hud,
+                enable_events: !args.no_events,
+                ..WorldOverrides::default()
+            },
+            hud_text: None,
+            themes,
+            formats,
+            scale: args.scale,
+            output_dir: args.output_dir.clone(),
+            prefix: preset.slug().to_owned(),
+        };
+        let report = generate_assets(&request)
+            .with_context(|| format!("failed to render gallery preset '{}'", preset.slug()))?;
+        if args.verbose {
+            log_verbose_summary(&report, reference_date, None, None);
+        }
+        rendered.push((preset.slug(), report));
+    }
+
+    let entries: Vec<(&str, &GenerateReport)> = rendered
+        .iter()
+        .map(|(slug, report)| (*slug, report))
+        .collect();
+    let gallery_path = args.output_dir.join("gallery.html");
+    write_gallery_html(&entries, &gallery_path)
+        .with_context(|| format!("failed to write gallery HTML to {}", gallery_path.display()))?;
+    if args.verbose {
+        eprintln!("  wrote {}", gallery_path.display());
+    }
+    Ok(())
 }
 
 fn print_presets() {
@@ -300,32 +465,79 @@ fn print_presets() {
     }
 }
 
-fn run_generate(args: GenerateArgs) -> Result<()> {
-    let reference_date = args.date.unwrap_or_else(SimpleDate::today_utc);
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum StatsJsonInput {
+    Report {
+        #[serde(default)]
+        reference_date: Option<SimpleDate>,
+        stats: GitHubStats,
+    },
+    Raw(GitHubStats),
+}
 
-    let stats = if let Some(preset) = args.mock {
-        let user_override = args
-            .user
-            .as_deref()
-            .map(str::trim)
-            .filter(|login| !login.is_empty());
-        github::mock_stats(preset.into(), user_override)
+fn load_stats_from_json(path: &Path) -> Result<(GitHubStats, Option<SimpleDate>)> {
+    let raw = fs::read_to_string(path)
+        .with_context(|| format!("failed to read stats JSON from {}", path.display()))?;
+    let parsed: StatsJsonInput = serde_json::from_str(&raw)
+        .with_context(|| format!("failed to parse stats JSON from {}", path.display()))?;
+    match parsed {
+        StatsJsonInput::Report {
+            reference_date,
+            stats,
+        } => Ok((stats, reference_date)),
+        StatsJsonInput::Raw(stats) => Ok((stats, None)),
+    }
+}
+
+fn run_generate(args: GenerateArgs) -> Result<()> {
+    let user_override = args
+        .user
+        .as_deref()
+        .map(str::trim)
+        .filter(|login| !login.is_empty());
+
+    let (stats, reference_date) = if let Some(preset) = args.mock {
+        let reference_date = args.date.unwrap_or_else(SimpleDate::today_utc);
+        (
+            github::mock_stats(preset.into(), user_override),
+            reference_date,
+        )
+    } else if let Some(stats_path) = args.from_stats_json.as_deref() {
+        let (mut stats, file_date) = load_stats_from_json(stats_path)?;
+        if let Some(name) = user_override {
+            name.clone_into(&mut stats.username);
+        }
+        let reference_date = args
+            .date
+            .or(file_date)
+            .unwrap_or_else(SimpleDate::today_utc);
+        (stats, reference_date)
     } else {
-        let Some(username) = args
-            .user
-            .as_deref()
-            .map(str::trim)
-            .filter(|login| !login.is_empty())
-        else {
-            bail!("either --user <LOGIN> or --mock <PRESET> must be provided");
+        let Some(username) = user_override else {
+            bail!(
+                "one of --user <LOGIN>, --mock <PRESET>, or --from-stats-json <PATH> must be provided"
+            );
         };
+        let reference_date = args.date.unwrap_or_else(SimpleDate::today_utc);
         let token = args
             .token
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty());
-        github::fetch_user_stats(username, token, reference_date)
-            .with_context(|| format!("failed to fetch GitHub stats for '{username}'"))?
+        if token.is_none() {
+            eprintln!(
+                "notice: no --token / GITHUB_TOKEN provided; using public REST fallback (estimated stats — set GITHUB_TOKEN for full GraphQL contribution history)"
+            );
+        }
+        let stats = github::fetch_user_stats_with_endpoint(
+            username,
+            token,
+            args.api_url.as_deref(),
+            reference_date,
+        )
+        .with_context(|| format!("failed to fetch GitHub stats for '{username}'"))?;
+        (stats, reference_date)
     };
 
     let request = GenerateRequest {
@@ -334,10 +546,14 @@ fn run_generate(args: GenerateArgs) -> Result<()> {
         overrides: WorldOverrides {
             biome: args.biome.into(),
             season: args.season.into(),
+            hemisphere: args.hemisphere.into(),
             hero_class: args.hero_class.into(),
+            pet: args.pet.into(),
             framed: !args.no_frame,
             show_hud: args.hud,
+            enable_events: !args.no_events,
         },
+        hud_text: args.hud_text,
         themes: args.theme.into(),
         formats: args.format.into(),
         scale: args.scale,
@@ -466,6 +682,20 @@ mod tests {
     fn parses_presets_subcommand() {
         let cli = Cli::try_parse_from(["git-hearth", "presets"]).expect("presets parses");
         assert!(matches!(cli.command, Commands::Presets));
+
+        let gallery = Cli::try_parse_from([
+            "git-hearth",
+            "gallery",
+            "--output-dir",
+            "out-gal",
+            "--date",
+            "2026-06-15",
+            "--scale",
+            "2",
+            "--hud",
+        ])
+        .expect("gallery parses");
+        assert!(matches!(gallery.command, Commands::Gallery(_)));
     }
 
     #[test]
@@ -483,16 +713,25 @@ mod tests {
             "coastal-cliff",
             "--season",
             "winter",
+            "--hemisphere",
+            "south",
             "--class",
             "forge-knight",
+            "--pet",
+            "camp-cat",
             "--mock",
             "rust-veteran",
+            "--api-url",
+            "https://ghe.example.com/api/graphql",
             "--date",
             "2026-07-04",
             "--scale",
             "4",
             "--hud",
+            "--hud-text",
+            "@OCTOCAT",
             "--no-frame",
+            "--no-events",
             "--output-dir",
             "out",
             "--prefix",
@@ -512,20 +751,49 @@ mod tests {
         assert_eq!(args.format, CliFormat::Gif);
         assert_eq!(args.biome, CliBiome::CoastalCliff);
         assert_eq!(args.season, CliSeason::Winter);
+        assert_eq!(args.hemisphere, CliHemisphere::South);
         assert_eq!(args.hero_class, CliHeroClass::ForgeKnight);
+        assert_eq!(args.pet, CliPet::CampCat);
         assert_eq!(args.mock, Some(CliMockPreset::RustVeteran));
+        assert_eq!(
+            args.api_url.as_deref(),
+            Some("https://ghe.example.com/api/graphql")
+        );
         assert_eq!(
             args.date,
             Some(SimpleDate::new(2026, 7, 4).expect("valid test date"))
         );
         assert_eq!(args.scale, 4);
         assert!(args.hud);
+        assert_eq!(args.hud_text.as_deref(), Some("@OCTOCAT"));
         assert!(args.no_frame);
+        assert!(args.no_events);
         assert_eq!(args.output_dir, PathBuf::from("out"));
         assert_eq!(args.prefix, "camp");
         assert!(args.preview_html);
         assert_eq!(args.stats_json, Some(PathBuf::from("out/stats.json")));
         assert!(args.verbose);
+    }
+
+    #[test]
+    fn parses_from_stats_json_flag_and_rejects_mock_conflict() {
+        let ok = Cli::try_parse_from([
+            "git-hearth",
+            "generate",
+            "--from-stats-json",
+            "hearth/stats.json",
+        ]);
+        assert!(ok.is_ok());
+
+        let conflict = Cli::try_parse_from([
+            "git-hearth",
+            "generate",
+            "--mock",
+            "newcomer",
+            "--from-stats-json",
+            "hearth/stats.json",
+        ]);
+        assert!(conflict.is_err());
     }
 
     #[test]

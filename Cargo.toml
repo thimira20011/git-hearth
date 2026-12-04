@@ -1,6 +1,10 @@
+[workspace]
+members = [".", "crates/git-hearth-wasm"]
+default-members = ["."]
+
 [package]
 name = "git-hearth"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Deterministic 16-bit pixel retro RPG campfire generator for GitHub Profile READMEs"
@@ -10,15 +14,33 @@ readme = "README.md"
 keywords = ["github", "readme", "pixel-art", "gif", "campfire"]
 categories = ["command-line-utilities", "graphics", "multimedia::images"]
 
+[features]
+default = ["http", "cli"]
+http = ["dep:ureq"]
+cli = ["dep:anyhow", "dep:clap"]
+
+[[bin]]
+name = "git-hearth"
+path = "src/main.rs"
+required-features = ["cli", "http"]
+
 [dependencies]
-anyhow = "1"
-clap = { version = "4", features = ["derive", "env"] }
+anyhow = { version = "1", optional = true }
+clap = { version = "4", features = ["derive", "env"], optional = true }
 gif = "0.14"
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+ureq = { version = "2", default-features = false, features = ["tls", "json"], optional = true }
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.{ archive-format }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
 
 [lints.rust]
 unsafe_code = "forbid"

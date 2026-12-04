@@ -18,7 +18,7 @@ env:
 
 jobs:
   lint:
-    name: Format & Clippy
+    name: Format, Clippy & WASM Check
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,6 +28,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
@@ -35,8 +36,55 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Run Clippy across workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Check sans-IO library and WASM crate on wasm32
+        run: |
+          cargo check --lib --no-default-features --target wasm32-unknown-unknown
+          cargo check -p git-hearth-wasm --target wasm32-unknown-unknown
+
+  shellcheck:
+    name: Lint action.yml Shell Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract and lint composite bash steps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, subprocess, sys, tempfile
+
+          lines = pathlib.Path("action.yml").read_text(encoding="utf-8").splitlines()
+          blocks = []
+          i = 0
+          while i < len(lines):
+              if lines[i] == "      run: |":
+                  i += 1
+                  body = []
+                  while i < len(lines) and (lines[i].startswith("        ") or lines[i] == ""):
+                      body.append(lines[i][8:] if lines[i].startswith("        ") else "")
+                      i += 1
+                  blocks.append("\n".join(body).rstrip() + "\n")
+              else:
+                  i += 1
+
+          if len(blocks) < 3:
+              sys.exit(f"Expected at least 3 run blocks in action.yml, found {len(blocks)}")
+
+          with tempfile.TemporaryDirectory() as tmp:
+              paths = []
+              for idx, block in enumerate(blocks, 1):
+                  p = pathlib.Path(tmp) / f"action-step-{idx}.sh"
+                  p.write_text("#!/usr/bin/env bash\n" + block, encoding="utf-8")
+                  subprocess.run(["bash", "-n", str(p)], check=True)
+                  paths.append(str(p))
+              res = subprocess.run(["shellcheck", "-s", "bash", "-e", "SC2154", *paths], check=False)
+              sys.exit(res.returncode)
+          PY
 
   test:
     name: Test (${{ matrix.os }})
@@ -56,10 +104,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run unit & integration tests
-        run: cargo test --all-targets
+        run: |
+          cargo test --workspace --all-targets
+          cargo test --lib --no-default-features
 
   smoke:
-    name: CLI Offline Smoke Test
+    name: CLI Offline Smoke & Gallery Test
     needs: [lint]
     runs-on: ubuntu-latest
     steps:
@@ -72,7 +122,7 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Verify presets and offline generation
+      - name: Verify presets, offline generation, stats reload, and gallery
         shell: bash
         run: |
           set -euo pipefail
@@ -80,19 +130,85 @@ jobs:
           cargo run -- generate \
             --mock rust-veteran \
             --date 2026-06-15 \
+            --pet camp-cat \
+            --hemisphere south \
             --hud \
             --preview-html \
             --stats-json target/ci-smoke/stats.json \
             --output-dir target/ci-smoke \
             --verbose
+          cargo run -- generate \
+            --from-stats-json target/ci-smoke/stats.json \
+            --theme dark \
+            --format png \
+            --hud-text "@SMOKE_TEST" \
+            --output-dir target/ci-smoke \
+            --prefix reloaded
+          cargo run -- gallery \
+            --date 2026-06-15 \
+            --theme dark \
+            --format png \
+            --scale 1 \
+            --output-dir target/ci-gallery
           for file in \
             target/ci-smoke/hearth-dark.gif \
             target/ci-smoke/hearth-dark.png \
             target/ci-smoke/hearth-light.gif \
             target/ci-smoke/hearth-light.png \
+            target/ci-smoke/reloaded-dark.png \
             target/ci-smoke/preview.html \
-            target/ci-smoke/stats.json; do
+            target/ci-smoke/stats.json \
+            target/ci-gallery/gallery.html; do
             test -s "$file"
           done
           head -c 6 target/ci-smoke/hearth-dark.gif | grep -qx 'GIF89a'
           head -c 6 target/ci-smoke/hearth-light.gif | grep -qx 'GIF89a'
+
+  action-smoke:
+    name: Composite Action Test (${{ matrix.os }})
+    needs: [lint]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run local composite action in offline mock mode
+        id: hearth
+        uses: ./
+        with:
+          username: ci-tester
+          mock: rust-veteran
+          theme: both
+          format: both
+          pet: camp-cat
+          hemisphere: south
+          hud: 'true'
+          stats_json: target/action-smoke/stats.json
+          output_dir: target/action-smoke
+          build_from_source: 'true'
+          commit: 'false'
+
+      - name: Verify action outputs and artifacts
+        shell: bash
+        env:
+          OUT_DARK_GIF: ${{ steps.hearth.outputs.dark_gif }}
+          OUT_LIGHT_PNG: ${{ steps.hearth.outputs.light_png }}
+          OUT_STATS: ${{ steps.hearth.outputs.stats_json }}
+          OUT_CLASS: ${{ steps.hearth.outputs.hero_class }}
+          OUT_PET: ${{ steps.hearth.outputs.pet }}
+          OUT_FIRE: ${{ steps.hearth.outputs.fire_tier }}
+          OUT_LEVEL: ${{ steps.hearth.outputs.rpg_level }}
+        run: |
+          set -euo pipefail
+          test -s "$OUT_DARK_GIF"
+          test -s "$OUT_LIGHT_PNG"
+          test -s "$OUT_STATS"
+          head -c 6 "$OUT_DARK_GIF" | grep -qx 'GIF89a'
+          test "$OUT_CLASS" = "forge-knight"
+          test "$OUT_PET" = "camp-cat"
+          test "$OUT_FIRE" = "blaze"
+          test "$OUT_LEVEL" -gt 0

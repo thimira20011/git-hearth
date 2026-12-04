@@ -190,11 +190,26 @@ impl SimpleDate {
     /// Derives meteorological northern-hemisphere season from month.
     #[must_use]
     pub const fn season(self) -> Season {
-        match self.month {
+        self.season_for(Hemisphere::North)
+    }
+
+    /// Derives meteorological season from month for the given [`Hemisphere`].
+    #[must_use]
+    pub const fn season_for(self, hemisphere: Hemisphere) -> Season {
+        let northern = match self.month {
             3..=5 => Season::Spring,
             6..=8 => Season::Summer,
             9..=11 => Season::Autumn,
             _ => Season::Winter,
+        };
+        match hemisphere {
+            Hemisphere::North => northern,
+            Hemisphere::South => match northern {
+                Season::Spring => Season::Autumn,
+                Season::Summer => Season::Winter,
+                Season::Autumn => Season::Spring,
+                Season::Winter => Season::Summer,
+            },
         }
     }
 }
@@ -276,6 +291,71 @@ impl FromStr for Theme {
                 field: "theme",
                 reason: format!("unknown theme '{other}' (expected dark or light)"),
             }),
+        }
+    }
+}
+
+/// Geographic hemisphere used when deriving automatic calendar seasons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Hemisphere {
+    /// Northern hemisphere (default: Mar–May Spring, Jun–Aug Summer, Sep–Nov Autumn, Dec–Feb Winter).
+    #[default]
+    North,
+    /// Southern hemisphere (Mar–May Autumn, Jun–Aug Winter, Sep–Nov Spring, Dec–Feb Summer).
+    South,
+}
+
+impl fmt::Display for Hemisphere {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::North => f.write_str("north"),
+            Self::South => f.write_str("south"),
+        }
+    }
+}
+
+impl FromStr for Hemisphere {
+    type Err = HearthError;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "north" | "northern" | "n" => Ok(Self::North),
+            "south" | "southern" | "s" => Ok(Self::South),
+            other => Err(HearthError::InvalidInput {
+                field: "hemisphere",
+                reason: format!("unknown hemisphere '{other}' (expected north or south)"),
+            }),
+        }
+    }
+}
+
+/// Optional deterministic calendar or account-anniversary visual accent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum SpecialEvent {
+    /// Regular camp day with no special event prop.
+    #[default]
+    None,
+    /// User's GitHub account creation anniversary (pixel birthday cake & candle).
+    Anniversary,
+    /// Late October autumn harvest (Oct 25–31 glowing jack-o'-lantern).
+    Halloween,
+    /// Late December winter hearth (Dec 20–30 warm festive tent lights).
+    WinterFestive,
+    /// New Year transition (Dec 31 – Jan 1 celebratory sky bursts).
+    NewYear,
+}
+
+impl fmt::Display for SpecialEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => f.write_str("none"),
+            Self::Anniversary => f.write_str("anniversary"),
+            Self::Halloween => f.write_str("halloween"),
+            Self::WinterFestive => f.write_str("winter-festive"),
+            Self::NewYear => f.write_str("new-year"),
         }
     }
 }
@@ -426,17 +506,8 @@ impl HeroClass {
     /// Maps a GitHub language name (case-insensitive) to its hero class.
     #[must_use]
     pub fn from_language(language: &str) -> Self {
-        match language.trim().to_ascii_lowercase().as_str() {
-            "rust" => Self::ForgeKnight,
-            "python" | "jupyter" | "jupyter notebook" | "r" | "julia" => Self::ArcaneMage,
-            "javascript" | "typescript" | "html" | "css" | "scss" | "vue" | "svelte" => {
-                Self::ShadowRanger
-            }
-            "go" | "golang" => Self::SkyArtificer,
-            "c" | "c++" | "cpp" | "assembly" | "zig" | "cuda" => Self::IronPaladin,
-            "java" | "kotlin" | "scala" | "c#" | "csharp" | "swift" | "dart" => Self::GuildCleric,
-            _ => Self::WanderingBard,
-        }
+        crate::languages::lookup_language(language)
+            .map_or(Self::WanderingBard, |spec| spec.hero_class)
     }
 }
 
@@ -592,7 +663,7 @@ impl fmt::Display for CampTier {
 pub enum VeteranTier {
     /// Under 1 year on GitHub.
     Newcomer,
-    /// 1 to 2 years on GitHub.
+    /// 1 to 2 years on GitHub (wooden trail signpost & cairn).
     Wayfarer,
     /// 3 to 5 years on GitHub (wrought-iron lantern post).
     Adventurer,
@@ -764,6 +835,9 @@ pub struct GitHubStats {
     pub username: String,
     /// Full years since account creation.
     pub account_age_years: u32,
+    /// Optional UTC account creation date used for deterministic GitHub anniversary accents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_created: Option<SimpleDate>,
     /// Total contributions over the trailing 365 days.
     pub contributions_last_year: u32,
     /// Cumulative multi-year contributions (at least `contributions_last_year`).
@@ -789,12 +863,18 @@ pub struct WorldOverrides {
     pub biome: Option<Biome>,
     /// Force a specific season instead of calendar-auto derivation.
     pub season: Option<Season>,
-    /// Force a specific hero class (and its paired pet).
+    /// Hemisphere used for automatic calendar season derivation (default [`Hemisphere::North`]).
+    pub hemisphere: Hemisphere,
+    /// Force a specific hero class (and its paired pet unless `pet` is also set).
     pub hero_class: Option<HeroClass>,
+    /// Force a specific companion pet independently of hero class.
+    pub pet: Option<PetKind>,
     /// Enable rounded pixel-art diorama frame border (default `true`).
     pub framed: bool,
     /// Enable subtle bottom-left 3x5 pixel RPG nameplate badge (default `false`).
     pub show_hud: bool,
+    /// Enable deterministic seasonal & account-anniversary Easter eggs (default `true`).
+    pub enable_events: bool,
 }
 
 impl Default for WorldOverrides {
@@ -802,9 +882,12 @@ impl Default for WorldOverrides {
         Self {
             biome: None,
             season: None,
+            hemisphere: Hemisphere::North,
             hero_class: None,
+            pet: None,
             framed: true,
             show_hud: false,
+            enable_events: true,
         }
     }
 }
@@ -874,9 +957,29 @@ pub struct CampWorld {
     pub framed: bool,
     /// Optional 3x5 pixel RPG nameplate badge enabled.
     pub show_hud: bool,
+    /// Optional custom HUD label overriding the default `LV.X CLASS · YD` nameplate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hud_text: Option<String>,
+    /// Resolved seasonal or account-anniversary visual accent.
+    #[serde(default)]
+    pub special_event: SpecialEvent,
 }
 
 impl CampWorld {
+    /// Sets an optional custom HUD label (trimmed; non-empty values also enable `show_hud`).
+    #[must_use]
+    pub fn with_hud_text(mut self, text: Option<String>) -> Self {
+        let cleaned = text.and_then(|raw| {
+            let trimmed = raw.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        });
+        if cleaned.is_some() {
+            self.show_hud = true;
+        }
+        self.hud_text = cleaned;
+        self
+    }
+
     /// Deterministically resolves all campfire visual traits from GitHub stats,
     /// date, and overrides.
     #[must_use]
@@ -903,14 +1006,16 @@ impl CampWorld {
                 .as_deref()
                 .map_or(HeroClass::WanderingBard, HeroClass::from_language)
         });
-        let pet = hero_class.default_pet();
+        let pet = overrides.pet.unwrap_or_else(|| hero_class.default_pet());
 
         let biome = overrides.biome.unwrap_or_else(|| {
             primary_language
                 .as_deref()
                 .map_or(Biome::ForestClearing, auto_biome_for_language)
         });
-        let season = overrides.season.unwrap_or_else(|| reference_date.season());
+        let season = overrides
+            .season
+            .unwrap_or_else(|| reference_date.season_for(overrides.hemisphere));
 
         let score = stats
             .contributions_last_year
@@ -979,6 +1084,12 @@ impl CampWorld {
         let raw_level = 1_u32.saturating_add(((xp as f64).sqrt() * 0.75) as u32);
         let rpg_level = raw_level.clamp(1, 99) as u8;
 
+        let special_event = if overrides.enable_events {
+            resolve_special_event(reference_date, stats.account_created)
+        } else {
+            SpecialEvent::None
+        };
+
         Self {
             username: stats.username.clone(),
             seed,
@@ -1011,21 +1122,45 @@ impl CampWorld {
             rpg_level,
             framed: overrides.framed,
             show_hud: overrides.show_hud,
+            hud_text: None,
+            special_event,
         }
+    }
+}
+
+/// Resolves deterministic calendar or GitHub-anniversary special event accents.
+#[must_use]
+pub const fn resolve_special_event(
+    reference_date: SimpleDate,
+    account_created: Option<SimpleDate>,
+) -> SpecialEvent {
+    if let Some(created) = account_created {
+        if reference_date.year > created.year {
+            let exact_match =
+                reference_date.month == created.month && reference_date.day == created.day;
+            let leap_fallback = created.month == 2
+                && created.day == 29
+                && !is_leap_year(reference_date.year)
+                && reference_date.month == 2
+                && reference_date.day == 28;
+            if exact_match || leap_fallback {
+                return SpecialEvent::Anniversary;
+            }
+        }
+    }
+
+    match (reference_date.month, reference_date.day) {
+        (12, 31) | (1, 1) => SpecialEvent::NewYear,
+        (12, 20..=30) => SpecialEvent::WinterFestive,
+        (10, 25..=31) => SpecialEvent::Halloween,
+        _ => SpecialEvent::None,
     }
 }
 
 /// Maps a language name (case-insensitive) to its default auto-biome.
 #[must_use]
 pub fn auto_biome_for_language(language: &str) -> Biome {
-    match language.trim().to_ascii_lowercase().as_str() {
-        "rust" | "java" | "kotlin" | "scala" | "c#" | "csharp" => Biome::AutumnWoods,
-        "python" | "haskell" | "elixir" | "ocaml" | "clojure" | "julia" | "jupyter"
-        | "jupyter notebook" | "r" => Biome::ArcaneRuins,
-        "c" | "c++" | "cpp" | "zig" | "assembly" | "shell" | "cuda" => Biome::PineSnow,
-        "go" | "golang" | "swift" | "dart" | "lua" => Biome::CoastalCliff,
-        _ => Biome::ForestClearing,
-    }
+    crate::languages::lookup_language(language).map_or(Biome::ForestClearing, |spec| spec.biome)
 }
 
 #[cfg(test)]
@@ -1039,6 +1174,7 @@ mod tests {
         GitHubStats {
             username: "ferris".to_owned(),
             account_age_years: 7,
+            account_created: None,
             contributions_last_year: 1_250,
             total_contributions: 4_800,
             current_streak: 21,
@@ -1256,18 +1392,72 @@ mod tests {
         let overrides = WorldOverrides {
             biome: Some(Biome::CoastalCliff),
             season: Some(Season::Winter),
+            hemisphere: Hemisphere::North,
             hero_class: Some(HeroClass::ArcaneMage),
+            pet: Some(PetKind::CampCat),
             framed: false,
             show_hud: true,
+            enable_events: false,
         };
         let overridden = CampWorld::from_stats(&stats, summer, overrides);
         assert_eq!(overridden.biome, Biome::CoastalCliff);
         assert_eq!(overridden.season, Season::Winter);
         assert_eq!(overridden.hero_class, HeroClass::ArcaneMage);
-        assert_eq!(overridden.pet, PetKind::Owl);
+        assert_eq!(overridden.pet, PetKind::CampCat);
         assert_eq!(overridden.firefly_count, 0);
         assert!(!overridden.framed);
         assert!(overridden.show_hud);
+
+        // Southern hemisphere flips June into Winter automatically.
+        let south_world = CampWorld::from_stats(
+            &stats,
+            summer,
+            WorldOverrides {
+                hemisphere: Hemisphere::South,
+                ..WorldOverrides::default()
+            },
+        );
+        assert_eq!(south_world.season, Season::Winter);
+        assert_eq!(south_world.firefly_count, 0);
+
+        // Special events resolve deterministically and respect enable_events toggle.
+        let anniv_date = SimpleDate::new(2026, 3, 10).expect("valid");
+        let mut anniv_stats = stats.clone();
+        anniv_stats.account_created = Some(SimpleDate::new(2020, 3, 10).expect("valid"));
+        let anniv_world =
+            CampWorld::from_stats(&anniv_stats, anniv_date, WorldOverrides::default());
+        assert_eq!(anniv_world.special_event, SpecialEvent::Anniversary);
+
+        let halloween = CampWorld::from_stats(
+            &stats,
+            SimpleDate::new(2026, 10, 31).expect("valid"),
+            WorldOverrides::default(),
+        );
+        assert_eq!(halloween.special_event, SpecialEvent::Halloween);
+
+        let festive = CampWorld::from_stats(
+            &stats,
+            SimpleDate::new(2026, 12, 24).expect("valid"),
+            WorldOverrides::default(),
+        );
+        assert_eq!(festive.special_event, SpecialEvent::WinterFestive);
+
+        let new_year = CampWorld::from_stats(
+            &stats,
+            SimpleDate::new(2026, 1, 1).expect("valid"),
+            WorldOverrides::default(),
+        );
+        assert_eq!(new_year.special_event, SpecialEvent::NewYear);
+
+        let disabled = CampWorld::from_stats(
+            &stats,
+            SimpleDate::new(2026, 10, 31).expect("valid"),
+            WorldOverrides {
+                enable_events: false,
+                ..WorldOverrides::default()
+            },
+        );
+        assert_eq!(disabled.special_event, SpecialEvent::None);
     }
 
     #[test]
@@ -1292,6 +1482,7 @@ mod tests {
         let dormant = GitHubStats {
             username: "sleeper".to_owned(),
             account_age_years: 1,
+            account_created: None,
             contributions_last_year: 20,
             total_contributions: 20,
             current_streak: 0,
@@ -1315,6 +1506,7 @@ mod tests {
         let legend = GitHubStats {
             username: "elder".to_owned(),
             account_age_years: 12,
+            account_created: None,
             contributions_last_year: 3_000,
             total_contributions: 15_000,
             current_streak: 35,

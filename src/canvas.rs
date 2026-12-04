@@ -528,6 +528,26 @@ impl Canvas {
         }
     }
 
+    /// Copies every opaque pixel and its [`LayerTag`] from `overlay` onto `self`.
+    ///
+    /// Both canvases must share identical dimensions; mismatched overlays are ignored safely.
+    pub fn blit_opaque_from(&mut self, overlay: &Self) {
+        if self.width != overlay.width || self.height != overlay.height {
+            return;
+        }
+        for ((dst_px, dst_tag), (&src_px, &src_tag)) in self
+            .pixels
+            .iter_mut()
+            .zip(self.tags.iter_mut())
+            .zip(overlay.pixels.iter().zip(overlay.tags.iter()))
+        {
+            if !src_px.is_transparent() {
+                *dst_px = src_px;
+                *dst_tag = src_tag;
+            }
+        }
+    }
+
     /// Returns a nearest-neighbor upscaled RGBA byte buffer (`4 * w * scale * h * scale`).
     #[must_use]
     pub fn upscale_rgba_bytes(&self, scale: u8) -> Vec<u8> {

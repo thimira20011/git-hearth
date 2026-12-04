@@ -1,7 +1,7 @@
 //! Sans-IO PNG and delta-compressed Global-Palette `GIF89a` encoders with nearest-neighbor scaling.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -250,7 +250,10 @@ fn validate_scale(scale: u8) -> Result<()> {
     Ok(())
 }
 
-/// Encodes a single [`Canvas`] scaled by `scale` (`1..=4`) as an `RGBA8` PNG into any [`Write`] sink.
+/// Encodes a single [`Canvas`] scaled by `scale` (`1..=4`) as a lossless PNG into any [`Write`] sink.
+///
+/// Uses lossless indexed-color PNG (`PLTE` + `tRNS`, `NoFilter`, `Compression::High`) whenever the
+/// frame contains at most 255 unique opaque colors, and falls back to `RGBA8` otherwise.
 ///
 /// # Errors
 ///
@@ -267,18 +270,92 @@ pub fn encode_png<W: Write>(canvas: &Canvas, scale: u8, writer: W) -> Result<()>
 
     let export_width = u32::from(canvas.width()) * u32::from(scale);
     let export_height = u32::from(canvas.height()) * u32::from(scale);
-    let rgba_bytes = canvas.upscale_rgba_bytes(scale);
+
+    // Collect up to 255 unique opaque colors deterministically for lossless indexed PNG encoding.
+    let mut unique_opaque: BTreeSet<(u8, u8, u8)> = BTreeSet::new();
+    let mut overflow = false;
+    for &pixel in canvas.pixels() {
+        if pixel.is_transparent() {
+            continue;
+        }
+        if unique_opaque.insert((pixel.r, pixel.g, pixel.b))
+            && unique_opaque.len() > MAX_OPAQUE_COLORS
+        {
+            overflow = true;
+            break;
+        }
+    }
 
     let mut encoder = png::Encoder::new(writer, export_width, export_height);
-    encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::High);
+
+    if overflow {
+        let rgba_bytes = canvas.upscale_rgba_bytes(scale);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut png_writer = encoder.write_header().map_err(|err| HearthError::Encode {
+            format: OutputFormat::Png,
+            message: err.to_string(),
+        })?;
+        png_writer
+            .write_image_data(&rgba_bytes)
+            .map_err(|err| HearthError::Encode {
+                format: OutputFormat::Png,
+                message: err.to_string(),
+            })?;
+        png_writer.finish().map_err(|err| HearthError::Encode {
+            format: OutputFormat::Png,
+            message: err.to_string(),
+        })?;
+        return Ok(());
+    }
+
+    let mut palette_rgb = Vec::with_capacity((1 + unique_opaque.len()) * 3);
+    palette_rgb.extend_from_slice(&[0, 0, 0]);
+    let mut lookup: HashMap<(u8, u8, u8), u8> = HashMap::with_capacity(unique_opaque.len());
+    for (idx_offset, (red, green, blue)) in unique_opaque.into_iter().enumerate() {
+        let pal_idx = (idx_offset + 1) as u8;
+        palette_rgb.extend_from_slice(&[red, green, blue]);
+        lookup.insert((red, green, blue), pal_idx);
+    }
+
+    let native_w = usize::from(canvas.width());
+    let native_h = usize::from(canvas.height());
+    let scale_usize = usize::from(scale);
+    let mut native_indices = Vec::with_capacity(native_w * native_h);
+    for &pixel in canvas.pixels() {
+        if pixel.is_transparent() {
+            native_indices.push(TRANSPARENT_INDEX);
+        } else {
+            let idx = lookup
+                .get(&(pixel.r, pixel.g, pixel.b))
+                .copied()
+                .unwrap_or(TRANSPARENT_INDEX);
+            native_indices.push(idx);
+        }
+    }
+
+    let mut row_buf = Vec::with_capacity(native_w * scale_usize);
+    let mut export_indices = Vec::with_capacity(native_w * native_h * scale_usize * scale_usize);
+    upscale_index_rect(
+        &native_indices,
+        native_w,
+        scale_usize,
+        &mut row_buf,
+        &mut export_indices,
+    );
+
+    encoder.set_color(png::ColorType::Indexed);
+    encoder.set_filter(png::Filter::NoFilter);
+    encoder.set_palette(palette_rgb);
+    encoder.set_trns(vec![0_u8]);
 
     let mut png_writer = encoder.write_header().map_err(|err| HearthError::Encode {
         format: OutputFormat::Png,
         message: err.to_string(),
     })?;
     png_writer
-        .write_image_data(&rgba_bytes)
+        .write_image_data(&export_indices)
         .map_err(|err| HearthError::Encode {
             format: OutputFormat::Png,
             message: err.to_string(),
@@ -367,7 +444,7 @@ pub fn encode_gif<W: Write>(frames: &[Canvas], scale: u8, delay_cs: u16, writer:
     let pixel_count = native_width * native_height;
     let scale_usize = usize::from(scale);
 
-    let mut color_cache: BTreeMap<(u8, u8, u8), u8> = BTreeMap::new();
+    let mut color_cache: HashMap<(u8, u8, u8), u8> = HashMap::with_capacity(512);
     let mut prev_indices = Vec::with_capacity(pixel_count);
     let mut cur_indices = Vec::with_capacity(pixel_count);
     let mut delta_native = Vec::with_capacity(pixel_count);
@@ -469,7 +546,7 @@ pub fn encode_gif<W: Write>(frames: &[Canvas], scale: u8, delay_cs: u16, writer:
 fn map_frame_indices(
     frame: &Canvas,
     palette: &GlobalPalette,
-    cache: &mut BTreeMap<(u8, u8, u8), u8>,
+    cache: &mut HashMap<(u8, u8, u8), u8>,
     out: &mut Vec<u8>,
 ) {
     out.clear();
@@ -671,17 +748,38 @@ mod tests {
         encode_png(&canvas, 2, &mut png_bytes).expect("valid png encoding");
         assert!(png_bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
 
-        let decoder = png::Decoder::new(Cursor::new(png_bytes.as_slice()));
+        let mut decoder = png::Decoder::new(Cursor::new(png_bytes.as_slice()));
+        decoder.set_transformations(png::Transformations::EXPAND);
         let mut reader = decoder.read_info().expect("valid png header");
         assert_eq!(reader.info().width, 32);
         assert_eq!(reader.info().height, 24);
-        assert_eq!(reader.info().color_type, png::ColorType::Rgba);
+        assert_eq!(reader.info().color_type, png::ColorType::Indexed);
         assert_eq!(reader.info().bit_depth, png::BitDepth::Eight);
 
         let expected = canvas.upscale_rgba_bytes(2);
         let mut out_buf = vec![0_u8; expected.len()];
         let out_info = reader.next_frame(&mut out_buf).expect("png frame data");
+        assert_eq!(out_info.color_type, png::ColorType::Rgba);
         assert_eq!(&out_buf[..out_info.buffer_size()], expected.as_slice());
+
+        // High-color canvas (> 255 unique opaque colors) falls back losslessly to RGBA8.
+        let mut rich = Canvas::new(20, 20);
+        for py in 0..20_i32 {
+            for px in 0..20_i32 {
+                rich.set(
+                    px,
+                    py,
+                    Rgba8::rgb((px * 12) as u8, (py * 12) as u8, ((px + py) * 6) as u8),
+                    LayerTag::Background,
+                );
+            }
+        }
+        let mut rich_png = Vec::new();
+        encode_png(&rich, 1, &mut rich_png).expect("rich rgba png encoding");
+        let rich_reader = png::Decoder::new(Cursor::new(rich_png.as_slice()))
+            .read_info()
+            .expect("valid rich png header");
+        assert_eq!(rich_reader.info().color_type, png::ColorType::Rgba);
 
         // Invalid scale rejected cleanly.
         assert!(matches!(

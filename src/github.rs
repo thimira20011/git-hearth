@@ -1,7 +1,12 @@
 //! GitHub GraphQL + REST API client, offline response parsers, and mock presets.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Write as _};
+#[cfg(feature = "http")]
+use std::fmt;
+use std::fmt::Write as _;
+#[cfg(feature = "http")]
+use std::thread;
+#[cfg(feature = "http")]
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -15,8 +20,71 @@ pub const GITHUB_GRAPHQL_ENDPOINT: &str = "https://api.github.com/graphql";
 /// Default GitHub REST v3 API base URL.
 pub const GITHUB_REST_BASE: &str = "https://api.github.com";
 
+#[cfg(feature = "http")]
 const USER_AGENT: &str = concat!("git-hearth/", env!("CARGO_PKG_VERSION"));
+#[cfg(feature = "http")]
 const GITHUB_API_VERSION: &str = "2022-11-28";
+#[cfg(feature = "http")]
+const MAX_HTTP_ATTEMPTS: usize = 3;
+#[cfg(feature = "http")]
+const RETRY_BASE_DELAY_MS: u64 = 400;
+#[cfg(feature = "http")]
+const MAX_RETRY_AFTER_SECS: u64 = 5;
+const REST_EVENTS_WINDOW_DAYS: u32 = 90;
+
+#[cfg(feature = "http")]
+enum AttemptOutcome<T> {
+    Ok(T),
+    Retryable {
+        err: HearthError,
+        retry_after_ms: Option<u64>,
+    },
+    Fatal(HearthError),
+}
+
+#[cfg(feature = "http")]
+const fn is_retryable_status(code: u16) -> bool {
+    matches!(code, 500 | 502 | 503 | 504)
+}
+
+#[cfg(feature = "http")]
+fn parse_retry_after_ms(response: &ureq::Response) -> Option<u64> {
+    response
+        .header("retry-after")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(|secs| secs.min(MAX_RETRY_AFTER_SECS).saturating_mul(1_000))
+}
+
+#[cfg(feature = "http")]
+fn retry_transient<T, F, S>(max_attempts: usize, mut op: F, mut sleep_fn: S) -> Result<T>
+where
+    F: FnMut() -> AttemptOutcome<T>,
+    S: FnMut(Duration),
+{
+    let attempts = max_attempts.max(1);
+    let mut attempt = 0_usize;
+    loop {
+        match op() {
+            AttemptOutcome::Ok(value) => return Ok(value),
+            AttemptOutcome::Fatal(err) => return Err(err),
+            AttemptOutcome::Retryable {
+                err,
+                retry_after_ms,
+            } => {
+                attempt += 1;
+                if attempt >= attempts {
+                    return Err(err);
+                }
+                let shift = u32::try_from(attempt - 1).unwrap_or(0).min(4);
+                let backoff_ms = RETRY_BASE_DELAY_MS.saturating_mul(1_u64 << shift);
+                let delay_ms = retry_after_ms
+                    .unwrap_or(backoff_ms)
+                    .min(MAX_RETRY_AFTER_SECS * 1_000);
+                sleep_fn(Duration::from_millis(delay_ms));
+            }
+        }
+    }
+}
 
 const PRIMARY_USER_QUERY: &str = r"
 query($login: String!, $from: DateTime!, $to: DateTime!) {
@@ -73,12 +141,14 @@ pub trait GraphqlTransport {
 }
 
 /// Production [`GraphqlTransport`] backed by `ureq` over pure-Rust TLS.
+#[cfg(feature = "http")]
 pub struct UreqGraphqlTransport {
     agent: ureq::Agent,
     endpoint: String,
     token: String,
 }
 
+#[cfg(feature = "http")]
 impl fmt::Debug for UreqGraphqlTransport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("UreqGraphqlTransport")
@@ -88,6 +158,7 @@ impl fmt::Debug for UreqGraphqlTransport {
     }
 }
 
+#[cfg(feature = "http")]
 impl UreqGraphqlTransport {
     /// Creates a new `ureq` GraphQL transport authenticated with `token`.
     #[must_use]
@@ -106,6 +177,7 @@ impl UreqGraphqlTransport {
     }
 }
 
+#[cfg(feature = "http")]
 impl GraphqlTransport for UreqGraphqlTransport {
     fn execute(&self, query: &str, variables: &Value) -> Result<String> {
         let payload = json!({
@@ -114,30 +186,54 @@ impl GraphqlTransport for UreqGraphqlTransport {
         });
         let auth_header = format!("bearer {}", self.token);
 
-        let response = self
-            .agent
-            .post(&self.endpoint)
-            .set("Authorization", &auth_header)
-            .set("Accept", "application/vnd.github+json")
-            .set("X-GitHub-Api-Version", GITHUB_API_VERSION)
-            .send_json(payload);
+        retry_transient(
+            MAX_HTTP_ATTEMPTS,
+            || {
+                let response = self
+                    .agent
+                    .post(&self.endpoint)
+                    .set("Authorization", &auth_header)
+                    .set("Accept", "application/vnd.github+json")
+                    .set("X-GitHub-Api-Version", GITHUB_API_VERSION)
+                    .send_json(&payload);
 
-        match response {
-            Ok(resp) => resp.into_string().map_err(|err| HearthError::GitHubApi {
-                status: None,
-                message: sanitize_error_text(
-                    &format!("failed to read graphql response body: {err}"),
-                    Some(&self.token),
-                ),
-            }),
-            Err(ureq::Error::Status(code, resp)) => {
-                Err(map_http_status_error(code, resp, Some(&self.token), None))
-            }
-            Err(ureq::Error::Transport(transport)) => Err(HearthError::GitHubApi {
-                status: None,
-                message: sanitize_error_text(&transport.to_string(), Some(&self.token)),
-            }),
-        }
+                match response {
+                    Ok(resp) => match resp.into_string() {
+                        Ok(body) => AttemptOutcome::Ok(body),
+                        Err(err) => AttemptOutcome::Retryable {
+                            err: HearthError::GitHubApi {
+                                status: None,
+                                message: sanitize_error_text(
+                                    &format!("failed to read graphql response body: {err}"),
+                                    Some(&self.token),
+                                ),
+                            },
+                            retry_after_ms: None,
+                        },
+                    },
+                    Err(ureq::Error::Status(code, resp)) => {
+                        let retry_after_ms = parse_retry_after_ms(&resp);
+                        let err = map_http_status_error(code, resp, Some(&self.token), None);
+                        if is_retryable_status(code) {
+                            AttemptOutcome::Retryable {
+                                err,
+                                retry_after_ms,
+                            }
+                        } else {
+                            AttemptOutcome::Fatal(err)
+                        }
+                    }
+                    Err(ureq::Error::Transport(transport)) => AttemptOutcome::Retryable {
+                        err: HearthError::GitHubApi {
+                            status: None,
+                            message: sanitize_error_text(&transport.to_string(), Some(&self.token)),
+                        },
+                        retry_after_ms: None,
+                    },
+                }
+            },
+            thread::sleep,
+        )
     }
 }
 
@@ -170,16 +266,39 @@ pub struct CalendarMetrics {
 /// - [`HearthError::Unauthorized`] if credentials are rejected (HTTP 401/403)
 /// - [`HearthError::RateLimited`] if GitHub API rate limits are exhausted (HTTP 403/429)
 /// - [`HearthError::GitHubApi`] on network, HTTP, or JSON response parsing failures
+#[cfg(feature = "http")]
 pub fn fetch_user_stats(
     username: &str,
     token: Option<&str>,
     reference_date: SimpleDate,
 ) -> Result<GitHubStats> {
+    fetch_user_stats_with_endpoint(username, token, None, reference_date)
+}
+
+/// Fetches GitHub statistics for `username`, optionally targeting a custom GraphQL `endpoint`
+/// (e.g., GitHub Enterprise Server `https://ghe.example.com/api/graphql`).
+///
+/// Falls back to public REST endpoints when `token` is `None`.
+///
+/// # Errors
+///
+/// Returns the same typed [`HearthError`] variants as [`fetch_user_stats`].
+#[cfg(feature = "http")]
+pub fn fetch_user_stats_with_endpoint(
+    username: &str,
+    token: Option<&str>,
+    graphql_endpoint: Option<&str>,
+    reference_date: SimpleDate,
+) -> Result<GitHubStats> {
     let valid_username = validate_username(username)?;
     let trimmed_token = token.map(str::trim).filter(|t| !t.is_empty());
+    let endpoint = graphql_endpoint
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .unwrap_or(GITHUB_GRAPHQL_ENDPOINT);
 
     if let Some(tok) = trimmed_token {
-        let transport = UreqGraphqlTransport::new(tok);
+        let transport = UreqGraphqlTransport::with_endpoint(tok, endpoint);
         fetch_user_stats_with_transport(&transport, valid_username, reference_date)
     } else {
         fetch_user_stats_rest(valid_username, reference_date)
@@ -214,9 +333,12 @@ pub fn fetch_user_stats_with_transport(
 
     // Optionally sum lifetime multi-year totals in a single aliased GraphQL query.
     // Failure here is non-fatal so primary trailing-year data is always preserved.
-    if let Some(lifetime_total) =
-        fetch_multi_year_total(transport, valid_username, &contribution_years)
-    {
+    if let Some(lifetime_total) = fetch_multi_year_total(
+        transport,
+        valid_username,
+        &contribution_years,
+        reference_date,
+    ) {
         stats.total_contributions = lifetime_total.max(stats.contributions_last_year);
     }
 
@@ -227,8 +349,9 @@ fn fetch_multi_year_total(
     transport: &impl GraphqlTransport,
     username: &str,
     contribution_years: &[i32],
+    reference_date: SimpleDate,
 ) -> Option<u32> {
-    let query = build_multi_year_totals_query(contribution_years)?;
+    let query = build_multi_year_totals_query(contribution_years, reference_date)?;
     let variables = json!({ "login": username });
     let body = transport.execute(&query, &variables).ok()?;
     parse_multi_year_totals(&body)
@@ -348,6 +471,7 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
         MockPreset::RustVeteran => GitHubStats {
             username: "ferris-forge".to_owned(),
             account_age_years: 7,
+            account_created: None,
             contributions_last_year: 1_480,
             total_contributions: 5_820,
             current_streak: 21,
@@ -365,6 +489,7 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
         MockPreset::PythonMage => GitHubStats {
             username: "pythia-arcane".to_owned(),
             account_age_years: 5,
+            account_created: None,
             contributions_last_year: 860,
             total_contributions: 2_940,
             current_streak: 15,
@@ -381,6 +506,7 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
         MockPreset::JsRanger => GitHubStats {
             username: "pixel-ranger".to_owned(),
             account_age_years: 4,
+            account_created: None,
             contributions_last_year: 720,
             total_contributions: 2_150,
             current_streak: 9,
@@ -398,6 +524,7 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
         MockPreset::GoArtificer => GitHubStats {
             username: "gopher-cliff".to_owned(),
             account_age_years: 6,
+            account_created: None,
             contributions_last_year: 1_180,
             total_contributions: 4_100,
             current_streak: 12,
@@ -410,6 +537,7 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
         MockPreset::CppPaladin => GitHubStats {
             username: "iron-frost".to_owned(),
             account_age_years: 9,
+            account_created: None,
             contributions_last_year: 1_640,
             total_contributions: 7_900,
             current_streak: 18,
@@ -427,6 +555,7 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
         MockPreset::JavaCleric => GitHubStats {
             username: "guild-cleric".to_owned(),
             account_age_years: 5,
+            account_created: None,
             contributions_last_year: 520,
             total_contributions: 2_200,
             current_streak: 6,
@@ -439,6 +568,7 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
         MockPreset::Newcomer => GitHubStats {
             username: "spark-novice".to_owned(),
             account_age_years: 0,
+            account_created: None,
             contributions_last_year: 28,
             total_contributions: 28,
             current_streak: 2,
@@ -451,6 +581,7 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
         MockPreset::DormantBard => GitHubStats {
             username: "wandering-lute".to_owned(),
             account_age_years: 4,
+            account_created: None,
             contributions_last_year: 145,
             total_contributions: 980,
             current_streak: 0,
@@ -463,6 +594,7 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
         MockPreset::EternalLegend => GitHubStats {
             username: "hearth-elder".to_owned(),
             account_age_years: 12,
+            account_created: None,
             contributions_last_year: 3_420,
             total_contributions: 24_800,
             current_streak: 42,
@@ -493,6 +625,7 @@ fn language_map(entries: &[(&str, u64)]) -> BTreeMap<String, u64> {
         .collect()
 }
 
+#[cfg(feature = "http")]
 fn build_http_agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
@@ -566,6 +699,7 @@ fn normalize_lowercase_lead(text: &str) -> String {
     out
 }
 
+#[cfg(feature = "http")]
 fn extract_api_message(raw_body: &str, secret_token: Option<&str>) -> String {
     if let Some(msg) = serde_json::from_str::<Value>(raw_body)
         .ok()
@@ -576,6 +710,7 @@ fn extract_api_message(raw_body: &str, secret_token: Option<&str>) -> String {
     sanitize_error_text(raw_body, secret_token)
 }
 
+#[cfg(feature = "http")]
 fn map_http_status_error(
     status: u16,
     response: ureq::Response,
@@ -843,13 +978,12 @@ fn parse_graphql_response_internal(
         .filter(|s| !s.is_empty())
         .map_or_else(|| requested_username.trim().to_owned(), str::to_owned);
 
-    let account_age_years = match user.created_at.as_deref() {
-        Some(ts) => {
-            let created = SimpleDate::parse_iso_prefix(ts)?;
-            reference_date.full_years_since(created)
-        }
-        None => 0,
+    let account_created = match user.created_at.as_deref() {
+        Some(ts) => Some(SimpleDate::parse_iso_prefix(ts)?),
+        None => None,
     };
+    let account_age_years =
+        account_created.map_or(0, |created| reference_date.full_years_since(created));
 
     let mut contribution_years = Vec::new();
     let mut calendar_days: Vec<(SimpleDate, u32)> = Vec::new();
@@ -928,6 +1062,7 @@ fn parse_graphql_response_internal(
     let stats = GitHubStats {
         username,
         account_age_years,
+        account_created,
         contributions_last_year,
         total_contributions: contributions_last_year,
         current_streak: metrics.current_streak,
@@ -941,21 +1076,26 @@ fn parse_graphql_response_internal(
     Ok((stats, contribution_years))
 }
 
-fn build_multi_year_totals_query(years: &[i32]) -> Option<String> {
+fn build_multi_year_totals_query(years: &[i32], reference_date: SimpleDate) -> Option<String> {
     let valid_years: BTreeSet<i32> = years
         .iter()
         .copied()
-        .filter(|&y| (2008..=9999).contains(&y))
+        .filter(|&y| (2008..=reference_date.year).contains(&y))
         .collect();
     if valid_years.len() <= 1 {
         return None;
     }
 
     let mut query = String::from("query($login: String!) {\n  user(login: $login) {\n");
-    for year in valid_years.into_iter().take(25) {
+    for year in valid_years.into_iter().rev().take(25) {
+        let to_date = if year == reference_date.year {
+            format!("{reference_date}T23:59:59Z")
+        } else {
+            format!("{year:04}-12-31T23:59:59Z")
+        };
         let _ = writeln!(
             query,
-            "    y{year}: contributionsCollection(from: \"{year:04}-01-01T00:00:00Z\", to: \"{year:04}-12-31T23:59:59Z\") {{ contributionCalendar {{ totalContributions }} }}"
+            "    y{year}: contributionsCollection(from: \"{year:04}-01-01T00:00:00Z\", to: \"{to_date}\") {{ contributionCalendar {{ totalContributions }} }}"
         );
     }
     query.push_str("  }\n}\n");
@@ -1024,28 +1164,57 @@ struct RestEventPayload {
     commits: Vec<Value>,
 }
 
+#[cfg(feature = "http")]
 fn rest_get_string(agent: &ureq::Agent, url: &str, username: &str) -> Result<String> {
-    let response = agent
-        .get(url)
-        .set("Accept", "application/vnd.github+json")
-        .set("X-GitHub-Api-Version", GITHUB_API_VERSION)
-        .call();
+    retry_transient(
+        MAX_HTTP_ATTEMPTS,
+        || {
+            let response = agent
+                .get(url)
+                .set("Accept", "application/vnd.github+json")
+                .set("X-GitHub-Api-Version", GITHUB_API_VERSION)
+                .call();
 
-    match response {
-        Ok(resp) => resp.into_string().map_err(|err| HearthError::GitHubApi {
-            status: None,
-            message: sanitize_error_text(&format!("failed to read rest response: {err}"), None),
-        }),
-        Err(ureq::Error::Status(code, resp)) => {
-            Err(map_http_status_error(code, resp, None, Some(username)))
-        }
-        Err(ureq::Error::Transport(transport)) => Err(HearthError::GitHubApi {
-            status: None,
-            message: sanitize_error_text(&transport.to_string(), None),
-        }),
-    }
+            match response {
+                Ok(resp) => match resp.into_string() {
+                    Ok(body) => AttemptOutcome::Ok(body),
+                    Err(err) => AttemptOutcome::Retryable {
+                        err: HearthError::GitHubApi {
+                            status: None,
+                            message: sanitize_error_text(
+                                &format!("failed to read rest response: {err}"),
+                                None,
+                            ),
+                        },
+                        retry_after_ms: None,
+                    },
+                },
+                Err(ureq::Error::Status(code, resp)) => {
+                    let retry_after_ms = parse_retry_after_ms(&resp);
+                    let err = map_http_status_error(code, resp, None, Some(username));
+                    if is_retryable_status(code) {
+                        AttemptOutcome::Retryable {
+                            err,
+                            retry_after_ms,
+                        }
+                    } else {
+                        AttemptOutcome::Fatal(err)
+                    }
+                }
+                Err(ureq::Error::Transport(transport)) => AttemptOutcome::Retryable {
+                    err: HearthError::GitHubApi {
+                        status: None,
+                        message: sanitize_error_text(&transport.to_string(), None),
+                    },
+                    retry_after_ms: None,
+                },
+            }
+        },
+        thread::sleep,
+    )
 }
 
+#[cfg(feature = "http")]
 fn fetch_user_stats_rest(username: &str, reference_date: SimpleDate) -> Result<GitHubStats> {
     let agent = build_http_agent();
 
@@ -1072,7 +1241,14 @@ fn fetch_user_stats_rest(username: &str, reference_date: SimpleDate) -> Result<G
     )
 }
 
-fn parse_rest_fallback(
+/// Pure offline parser for GitHub public REST API responses (`/users/{login}`,
+/// `/users/{login}/repos`, and optional `/users/{login}/events/public`).
+///
+/// # Errors
+///
+/// Returns [`HearthError::GitHubApi`] if `user_body` or `repos_body` is malformed JSON, or
+/// [`HearthError::InvalidInput`] if `created_at` is malformed.
+pub fn parse_rest_fallback(
     user_body: &str,
     repos_body: &str,
     events_body: Option<&str>,
@@ -1100,13 +1276,12 @@ fn parse_rest_fallback(
         .filter(|s| !s.is_empty())
         .map_or_else(|| requested_username.trim().to_owned(), str::to_owned);
 
-    let account_age_years = match user.created_at.as_deref() {
-        Some(ts) => {
-            let created = SimpleDate::parse_iso_prefix(ts)?;
-            reference_date.full_years_since(created)
-        }
-        None => 0,
+    let account_created = match user.created_at.as_deref() {
+        Some(ts) => Some(SimpleDate::parse_iso_prefix(ts)?),
+        None => None,
     };
+    let account_age_years =
+        account_created.map_or(0, |created| reference_date.full_years_since(created));
 
     let mut total_stars = 0_u32;
     let mut non_fork_repos = 0_u32;
@@ -1172,12 +1347,22 @@ fn parse_rest_fallback(
     }
 
     let days_vec: Vec<(SimpleDate, u32)> = daily_counts.into_iter().collect();
-    let metrics = compute_calendar_metrics(&days_vec, reference_date);
+    let metrics = if days_vec.is_empty() && events_body.is_some() {
+        CalendarMetrics {
+            current_streak: 0,
+            longest_streak: 0,
+            longest_gap_days: REST_EVENTS_WINDOW_DAYS,
+            days_since_last_contribution: REST_EVENTS_WINDOW_DAYS,
+        }
+    } else {
+        compute_calendar_metrics(&days_vec, reference_date)
+    };
     let estimated_yearly = event_total.max(non_fork_repos.saturating_mul(12));
 
     Ok(GitHubStats {
         username,
         account_age_years,
+        account_created,
         contributions_last_year: estimated_yearly,
         total_contributions: estimated_yearly,
         current_streak: metrics.current_streak,
@@ -1522,6 +1707,7 @@ mod tests {
         assert_eq!(stats.days_since_last_contribution, 0);
     }
 
+    #[cfg(feature = "http")]
     #[test]
     fn transport_debug_redacts_token_and_sanitizer_strips_secret() {
         let secret = "ghp_superSecretTokenValue12345";
@@ -1612,5 +1798,76 @@ mod tests {
         assert_eq!(legend.veteran_tier, VeteranTier::Elder);
         assert_eq!(legend.aurora, AuroraLevel::Vivid);
         assert!(legend.has_grand_constellation);
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn retry_transient_retries_5xx_and_stops_immediately_on_fatal() {
+        let mut sleeps = Vec::new();
+        let mut attempts = 0_usize;
+        let recovered = retry_transient(
+            3,
+            || {
+                attempts += 1;
+                if attempts < 3 {
+                    AttemptOutcome::Retryable {
+                        err: HearthError::GitHubApi {
+                            status: Some(502),
+                            message: "bad gateway".to_owned(),
+                        },
+                        retry_after_ms: None,
+                    }
+                } else {
+                    AttemptOutcome::Ok("ok")
+                }
+            },
+            |dur| sleeps.push(dur),
+        )
+        .expect("third attempt should succeed");
+        assert_eq!(recovered, "ok");
+        assert_eq!(attempts, 3);
+        assert_eq!(
+            sleeps,
+            vec![Duration::from_millis(400), Duration::from_millis(800)]
+        );
+
+        let mut fatal_attempts = 0_usize;
+        let mut fatal_sleeps = Vec::new();
+        let fatal = retry_transient::<&str, _, _>(
+            3,
+            || {
+                fatal_attempts += 1;
+                AttemptOutcome::Fatal(HearthError::Unauthorized {
+                    message: "bad credentials".to_owned(),
+                })
+            },
+            |dur| fatal_sleeps.push(dur),
+        );
+        assert!(matches!(fatal, Err(HearthError::Unauthorized { .. })));
+        assert_eq!(fatal_attempts, 1);
+        assert_eq!(fatal_sleeps, [] as [Duration; 0]);
+    }
+
+    #[test]
+    fn multi_year_query_clamps_to_reference_date_and_rest_empty_events_mark_dormant() {
+        let ref_date = d(2025, 6, 15);
+        let query = build_multi_year_totals_query(&[2023, 2024, 2025, 2026], ref_date)
+            .expect("multiple valid years");
+        assert!(query.contains("y2023:"));
+        assert!(query.contains("y2024:"));
+        assert!(query.contains("y2025:"));
+        assert!(query.contains("2025-06-15T23:59:59Z"));
+        assert!(!query.contains("y2026:"));
+
+        let user_json = r#"{"login": "quiet", "created_at": "2020-01-01T00:00:00Z"}"#;
+        let repos_json =
+            r#"[{"fork": false, "stargazers_count": 3, "language": "Rust", "size": 50}]"#;
+        let empty_events = "[]";
+        let stats =
+            parse_rest_fallback(user_json, repos_json, Some(empty_events), "quiet", ref_date)
+                .expect("empty events parse cleanly");
+        assert_eq!(stats.current_streak, 0);
+        assert_eq!(stats.days_since_last_contribution, REST_EVENTS_WINDOW_DAYS);
+        assert_eq!(stats.longest_gap_days, REST_EVENTS_WINDOW_DAYS);
     }
 }

@@ -939,76 +939,9 @@ pub fn pet_palette(pet: PetKind, variant: u8, theme: Theme) -> PetPalette {
 /// Resolves an accent color for a secondary GitHub language (used on banner trim and scarf).
 #[must_use]
 pub fn language_accent(language: Option<&str>, fallback: Rgba8) -> Rgba8 {
-    let Some(raw) = language else {
-        return fallback;
-    };
-    let name = raw.trim();
-    if name.eq_ignore_ascii_case("rust") {
-        Rgba8::from_hex(0xDE_62_2C)
-    } else if name.eq_ignore_ascii_case("python") || name.eq_ignore_ascii_case("jupyter notebook") {
-        Rgba8::from_hex(0x3E_7C_C2)
-    } else if name.eq_ignore_ascii_case("typescript") {
-        Rgba8::from_hex(0x31_78_C6)
-    } else if name.eq_ignore_ascii_case("javascript") {
-        Rgba8::from_hex(0xF0_D1_42)
-    } else if name.eq_ignore_ascii_case("go") {
-        Rgba8::from_hex(0x2A_A8_CC)
-    } else if name.eq_ignore_ascii_case("c") {
-        Rgba8::from_hex(0x7E_8F_A6)
-    } else if name.eq_ignore_ascii_case("c++") || name.eq_ignore_ascii_case("cpp") {
-        Rgba8::from_hex(0xF3_4B_7D)
-    } else if name.eq_ignore_ascii_case("c#") || name.eq_ignore_ascii_case("csharp") {
-        Rgba8::from_hex(0x3A_A8_56)
-    } else if name.eq_ignore_ascii_case("java") {
-        Rgba8::from_hex(0xE0_7B_39)
-    } else if name.eq_ignore_ascii_case("kotlin") {
-        Rgba8::from_hex(0x9E_6B_FF)
-    } else if name.eq_ignore_ascii_case("swift") {
-        Rgba8::from_hex(0xFA_6E_46)
-    } else if name.eq_ignore_ascii_case("ruby") {
-        Rgba8::from_hex(0xCC_34_2D)
-    } else if name.eq_ignore_ascii_case("php") {
-        Rgba8::from_hex(0x77_7B_B4)
-    } else if name.eq_ignore_ascii_case("html") {
-        Rgba8::from_hex(0xE3_4C_26)
-    } else if name.eq_ignore_ascii_case("css") || name.eq_ignore_ascii_case("scss") {
-        Rgba8::from_hex(0x66_33_99)
-    } else if name.eq_ignore_ascii_case("shell")
-        || name.eq_ignore_ascii_case("bash")
-        || name.eq_ignore_ascii_case("powershell")
-    {
-        Rgba8::from_hex(0x68_D6_6B)
-    } else if name.eq_ignore_ascii_case("zig") {
-        Rgba8::from_hex(0xF7_A4_1D)
-    } else if name.eq_ignore_ascii_case("haskell")
-        || name.eq_ignore_ascii_case("elixir")
-        || name.eq_ignore_ascii_case("ocaml")
-        || name.eq_ignore_ascii_case("clojure")
-    {
-        Rgba8::from_hex(0x8C_5C_D6)
-    } else if name.eq_ignore_ascii_case("dart") || name.eq_ignore_ascii_case("lua") {
-        Rgba8::from_hex(0x36_B5_D9)
-    } else if name.eq_ignore_ascii_case("scala") {
-        Rgba8::from_hex(0xDC_32_2F)
-    } else if name.eq_ignore_ascii_case("julia") {
-        Rgba8::from_hex(0x95_58_B2)
-    } else if name.eq_ignore_ascii_case("r") {
-        Rgba8::from_hex(0x4A_86_D9)
-    } else if name.eq_ignore_ascii_case("vue") {
-        Rgba8::from_hex(0x41_B8_83)
-    } else if name.eq_ignore_ascii_case("svelte") {
-        Rgba8::from_hex(0xFF_3E_00)
-    } else if name.eq_ignore_ascii_case("dockerfile")
-        || name.eq_ignore_ascii_case("nix")
-        || name.eq_ignore_ascii_case("hcl")
-        || name.eq_ignore_ascii_case("terraform")
-    {
-        Rgba8::from_hex(0x52_B8_E8)
-    } else if name.eq_ignore_ascii_case("sql") {
-        Rgba8::from_hex(0xE3_8C_00)
-    } else {
-        fallback
-    }
+    language
+        .and_then(crate::languages::lookup_language)
+        .map_or(fallback, |spec| spec.accent)
 }
 
 #[cfg(test)]
