@@ -41,6 +41,8 @@ jobs:
         uses: jetli/wasm-pack-action@v0.4.0
 
       - name: Build git-hearth-wasm bundle
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: "false"
         run: |
           wasm-pack build crates/git-hearth-wasm \
             --release \

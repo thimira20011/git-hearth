@@ -10,6 +10,9 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Oz", "--all-features"]
+
 [dependencies]
 git-hearth = { path = "../..", default-features = false }
 serde = { version = "1", features = ["derive"] }
