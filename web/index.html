@@ -17,6 +17,7 @@
         </div>
       </div>
       <div class="hero-links">
+        <button id="share-link" class="btn btn-primary" type="button">Copy Share Link</button>
         <a class="btn btn-ghost" href="https://github.com/thimira20011/git-hearth" target="_blank" rel="noopener">GitHub Repo</a>
         <a class="btn btn-ghost" href="https://github.com/thimira20011/git-hearth/releases" target="_blank" rel="noopener">Releases</a>
       </div>
@@ -24,7 +25,7 @@
   </header>
 
   <main class="layout">
-    <aside class="controls" aria-label="Campfire configuration">
+    <aside id="controls-panel" class="controls" aria-label="Campfire configuration">
       <section class="group">
         <h2>Profile Source</h2>
         <div class="field">
@@ -33,7 +34,7 @@
             <input id="username" type="text" placeholder="e.g. torvalds" autocomplete="off" />
             <button id="load-github" class="btn btn-primary" type="button">Load</button>
           </div>
-          <p class="hint">Uses public GitHub REST API (or pick an instant offline preset below).</p>
+          <p class="hint">Uses public GitHub REST API, a showcase preset, or a dropped <code>stats.json</code> file.</p>
         </div>
         <div class="field">
           <label for="preset">Showcase Preset</label>
@@ -48,6 +49,12 @@
             <option value="dormant-bard">dormant-bard — Resting Bard + Camp Cat</option>
             <option value="eternal-legend">eternal-legend — 12y Elder Eternal Flame</option>
           </select>
+        </div>
+        <div class="field">
+          <label class="dropzone" for="stats-file">
+            <span>Drop or choose <code>stats.json</code> (GraphQL export)</span>
+            <input id="stats-file" type="file" accept=".json,application/json" hidden />
+          </label>
         </div>
       </section>
 
@@ -112,8 +119,63 @@
               <option value="camp-cat">camp-cat</option>
             </select>
           </div>
+          <div class="field">
+            <label for="palette">Color Palette</label>
+            <select id="palette">
+              <option value="default">default (GitHub)</option>
+              <option value="catppuccin-mocha">catppuccin-mocha</option>
+              <option value="tokyo-night">tokyo-night</option>
+              <option value="dracula">dracula</option>
+              <option value="gruvbox">gruvbox</option>
+              <option value="nord">nord</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="weather">Weather</label>
+            <select id="weather">
+              <option value="auto">auto</option>
+              <option value="clear">clear</option>
+              <option value="rain">rain</option>
+              <option value="mist">mist</option>
+              <option value="meteor">meteor</option>
+            </select>
+          </div>
         </div>
       </section>
+
+      <details class="sandbox">
+        <summary>What-If RPG Stats Sandbox</summary>
+        <div class="sandbox-body">
+          <div class="slider-field">
+            <label for="stat-contribs">Contributions / yr <strong id="val-contribs">1480</strong></label>
+            <input id="stat-contribs" type="range" min="0" max="4000" step="20" value="1480" />
+          </div>
+          <div class="slider-field">
+            <label for="stat-streak">Current Streak (days) <strong id="val-streak">21</strong></label>
+            <input id="stat-streak" type="range" min="0" max="90" step="1" value="21" />
+          </div>
+          <div class="slider-field">
+            <label for="stat-stars">Owned Repo Stars <strong id="val-stars">420</strong></label>
+            <input id="stat-stars" type="range" min="0" max="2000" step="20" value="420" />
+          </div>
+          <div class="slider-field">
+            <label for="stat-age">Account Age (years) <strong id="val-age">7</strong></label>
+            <input id="stat-age" type="range" min="0" max="15" step="1" value="7" />
+          </div>
+          <div class="slider-field">
+            <label for="stat-prs">Pull Requests / yr <strong id="val-prs">0</strong></label>
+            <input id="stat-prs" type="range" min="0" max="60" step="1" value="0" />
+          </div>
+          <div class="slider-field">
+            <label for="stat-reviews">Code Reviews / yr <strong id="val-reviews">0</strong></label>
+            <input id="stat-reviews" type="range" min="0" max="80" step="1" value="0" />
+          </div>
+          <div class="slider-field">
+            <label for="stat-rest">Days Since Commit <strong id="val-rest">0</strong></label>
+            <input id="stat-rest" type="range" min="0" max="40" step="1" value="0" />
+          </div>
+        </div>
+      </details>
 
       <section class="group">
         <h2>Display &amp; HUD</h2>
@@ -136,14 +198,22 @@
           <label class="check"><input id="hud" type="checkbox" /> Show 3×5 RPG HUD</label>
           <label class="check"><input id="framed" type="checkbox" checked /> Rounded diorama frame</label>
           <label class="check"><input id="events" type="checkbox" checked /> Seasonal / anniversary events</label>
+          <label class="check"><input id="include-org-repos" type="checkbox" /> Include org repos (workflow snippet)</label>
         </div>
       </section>
 
-      <div id="status" class="status" role="status" aria-live="polite">Loading WebAssembly renderer…</div>
+      <div id="status" class="status" role="status" aria-live="polite">Loading WebAssembly worker…</div>
     </aside>
 
     <section class="stage">
-      <div id="world-pills" class="pills" aria-label="Resolved world traits"></div>
+      <div class="stage-bar">
+        <div id="world-pills" class="pills" aria-label="Resolved world traits"></div>
+        <div class="scrubber" aria-label="Frame inspection controls">
+          <button id="toggle-play" class="btn btn-sm" type="button">Pause</button>
+          <label class="scrubber-label" for="frame-slider">Frame <strong id="frame-label">1/24</strong></label>
+          <input id="frame-slider" type="range" min="0" max="23" step="1" value="0" />
+        </div>
+      </div>
 
       <article class="preview-card preview-dark">
         <div class="card-head">
@@ -151,6 +221,7 @@
           <div class="card-actions">
             <span id="dark-meta" class="meta-size">—</span>
             <button id="download-dark-gif" class="btn btn-sm" type="button">GIF</button>
+            <button id="download-dark-apng" class="btn btn-sm" type="button">APNG</button>
             <button id="download-dark-png" class="btn btn-sm" type="button">PNG</button>
           </div>
         </div>
@@ -165,6 +236,7 @@
           <div class="card-actions">
             <span id="light-meta" class="meta-size">—</span>
             <button id="download-light-gif" class="btn btn-sm" type="button">GIF</button>
+            <button id="download-light-apng" class="btn btn-sm" type="button">APNG</button>
             <button id="download-light-png" class="btn btn-sm" type="button">PNG</button>
           </div>
         </div>
@@ -177,7 +249,8 @@
         <div class="card-head">
           <h2>Copy to Your Profile Repo</h2>
           <div class="tabs">
-            <button id="tab-workflow" class="tab active" type="button">.github/workflows/hearth.yml</button>
+            <button id="tab-workflow" class="tab active" type="button">Simple Workflow</button>
+            <button id="tab-split" class="tab" type="button">Hardened Split</button>
             <button id="tab-readme" class="tab" type="button">README.md</button>
             <button id="copy-snippet" class="btn btn-primary btn-sm" type="button">Copy</button>
           </div>

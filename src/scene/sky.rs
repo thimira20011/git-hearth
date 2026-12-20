@@ -1,7 +1,7 @@
 //! L0: Sky dome gradient, aurora borealis, starfield, constellation, moon/sun, clouds, and meteors.
 
 use crate::canvas::{Canvas, LayerTag};
-use crate::model::{AuroraLevel, NATIVE_WIDTH, SpecialEvent, Theme};
+use crate::model::{AuroraLevel, NATIVE_WIDTH, SpecialEvent, Theme, WeatherOverride};
 use crate::palette::{Rgba8, bayer_dither};
 use crate::rng::SeededRng;
 
@@ -28,7 +28,9 @@ pub(super) fn draw_sky_dynamic(canvas: &mut Canvas, ctx: &FrameCtx<'_>, root_rng
                 draw_grand_constellation(canvas, ctx);
             }
             draw_moon(canvas, ctx, &mut sky_rng);
-            if ctx.world.has_shooting_star {
+            if ctx.world.weather == WeatherOverride::Meteor {
+                draw_meteor_shower(canvas, ctx);
+            } else if ctx.world.has_shooting_star {
                 draw_shooting_star(canvas, ctx);
             }
             if ctx.world.special_event == SpecialEvent::NewYear {
@@ -264,6 +266,32 @@ fn draw_shooting_star(canvas: &mut Canvas, ctx: &FrameCtx<'_>) {
         let ty = hy - (tail * 2) / 3;
         let alpha = (215 - tail * 26).max(30) as u8;
         canvas.blend(tx, ty, ctx.pal.celestial_core, alpha);
+    }
+}
+
+fn draw_meteor_shower(canvas: &mut Canvas, ctx: &FrameCtx<'_>) {
+    // Three staggered seamless 8-frame meteor streaks across the 24-frame cycle
+    const STREAKS: [(usize, i32, i32, i32); 3] = [(0, 42, 5, 11), (8, 118, 4, 10), (16, 174, 8, 9)];
+    for (start_frame, x0, y0, dx_step) in STREAKS {
+        let local =
+            (ctx.frame + crate::model::FRAME_COUNT - start_frame) % crate::model::FRAME_COUNT;
+        if local < 8 {
+            let step = local as i32;
+            let hx = x0 + step * dx_step;
+            let hy = y0 + step * 2;
+            canvas.set(hx, hy, ctx.pal.fire.core, LayerTag::Background);
+            for tail in 1..=7_i32 {
+                let tx = hx - tail * 2;
+                let ty = hy - (tail * 2) / 3;
+                let alpha = (225 - tail * 27).max(32) as u8;
+                let col = if tail <= 2 {
+                    ctx.pal.fire.yellow
+                } else {
+                    ctx.pal.celestial_core
+                };
+                canvas.blend(tx, ty, col, alpha);
+            }
+        }
     }
 }
 

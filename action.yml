@@ -19,7 +19,7 @@ inputs:
     required: false
     default: "both"
   format:
-    description: "Format to render: gif, png, or both"
+    description: "Format to render: gif, png, apng, both (gif+png), or all (gif+png+apng)"
     required: false
     default: "both"
   biome:
@@ -42,6 +42,18 @@ inputs:
     description: "Companion pet override: auto, ferris-crab, owl, fox, gopher, wolf, falcon, camp-cat"
     required: false
     default: "auto"
+  palette:
+    description: "Optional color-scheme palette preset: default, catppuccin-mocha, tokyo-night, dracula, gruvbox, nord"
+    required: false
+    default: "default"
+  weather:
+    description: "Optional atmospheric weather override: auto, clear, rain, mist, meteor"
+    required: false
+    default: "auto"
+  include_org_repos:
+    description: "Blend languages from contributed organization/external repositories via GraphQL (true/false)"
+    required: false
+    default: "false"
   scale:
     description: "Nearest-neighbor upscale factor (1..4; 3 = 840x312)"
     required: false
@@ -102,12 +114,18 @@ outputs:
   dark_png:
     description: "Path to generated dark-theme PNG (if rendered)"
     value: ${{ steps.render.outputs.dark_png }}
+  dark_apng:
+    description: "Path to generated dark-theme APNG (if rendered)"
+    value: ${{ steps.render.outputs.dark_apng }}
   light_gif:
     description: "Path to generated light-theme GIF (if rendered)"
     value: ${{ steps.render.outputs.light_gif }}
   light_png:
     description: "Path to generated light-theme PNG (if rendered)"
     value: ${{ steps.render.outputs.light_png }}
+  light_apng:
+    description: "Path to generated light-theme APNG (if rendered)"
+    value: ${{ steps.render.outputs.light_apng }}
   stats_json:
     description: "Path to generated stats JSON file (if requested via stats_json input)"
     value: ${{ steps.render.outputs.stats_json }}
@@ -255,6 +273,9 @@ runs:
         HEARTH_HEMISPHERE: ${{ inputs.hemisphere }}
         HEARTH_CLASS: ${{ inputs.hero_class }}
         HEARTH_PET: ${{ inputs.pet }}
+        HEARTH_PALETTE: ${{ inputs.palette }}
+        HEARTH_WEATHER: ${{ inputs.weather }}
+        HEARTH_INCLUDE_ORG_REPOS: ${{ inputs.include_org_repos }}
         HEARTH_SCALE: ${{ inputs.scale }}
         HEARTH_HUD: ${{ inputs.hud }}
         HEARTH_HUD_TEXT: ${{ inputs.hud_text }}
@@ -281,6 +302,8 @@ runs:
           --hemisphere "$HEARTH_HEMISPHERE"
           --class "$HEARTH_CLASS"
           --pet "$HEARTH_PET"
+          --palette "$HEARTH_PALETTE"
+          --weather "$HEARTH_WEATHER"
           --scale "$HEARTH_SCALE"
           --output-dir "$HEARTH_OUTPUT_DIR"
           --prefix "$HEARTH_PREFIX"
@@ -306,19 +329,26 @@ runs:
         if [ "$HEARTH_EVENTS" = "false" ]; then
           args+=(--no-events)
         fi
+        if [ "$HEARTH_INCLUDE_ORG_REPOS" = "true" ]; then
+          args+=(--include-org-repos)
+        fi
 
         "$BIN_PATH" "${args[@]}"
 
         DARK_GIF="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-dark.gif"
         DARK_PNG="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-dark.png"
+        DARK_APNG="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-dark.apng"
         LIGHT_GIF="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.gif"
         LIGHT_PNG="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.png"
+        LIGHT_APNG="${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.apng"
 
         {
           if [ -f "$DARK_GIF" ]; then echo "dark_gif=${DARK_GIF}"; else echo "dark_gif="; fi
           if [ -f "$DARK_PNG" ]; then echo "dark_png=${DARK_PNG}"; else echo "dark_png="; fi
+          if [ -f "$DARK_APNG" ]; then echo "dark_apng=${DARK_APNG}"; else echo "dark_apng="; fi
           if [ -f "$LIGHT_GIF" ]; then echo "light_gif=${LIGHT_GIF}"; else echo "light_gif="; fi
           if [ -f "$LIGHT_PNG" ]; then echo "light_png=${LIGHT_PNG}"; else echo "light_png="; fi
+          if [ -f "$LIGHT_APNG" ]; then echo "light_apng=${LIGHT_APNG}"; else echo "light_apng="; fi
           if [ -n "$HEARTH_STATS_JSON" ] && [ -f "$HEARTH_STATS_JSON" ]; then
             echo "stats_json=${HEARTH_STATS_JSON}"
           else
@@ -374,7 +404,7 @@ runs:
           echo ""
           echo "| Asset | Format | Size |"
           echo "| --- | --- | --- |"
-          for file in "$DARK_GIF" "$DARK_PNG" "$LIGHT_GIF" "$LIGHT_PNG"; do
+          for file in "$DARK_GIF" "$DARK_PNG" "$DARK_APNG" "$LIGHT_GIF" "$LIGHT_PNG" "$LIGHT_APNG"; do
             if [ -f "$file" ]; then
               bytes="$(wc -c < "$file" | tr -d '[:space:]')"
               kb_whole=$((bytes / 1024))
@@ -404,8 +434,10 @@ runs:
         files=(
           "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-dark.gif"
           "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-dark.png"
+          "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-dark.apng"
           "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.gif"
           "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.png"
+          "${HEARTH_OUTPUT_DIR}/${HEARTH_PREFIX}-light.apng"
         )
         if [ -n "$HEARTH_STATS_JSON" ]; then
           files+=("$HEARTH_STATS_JSON")

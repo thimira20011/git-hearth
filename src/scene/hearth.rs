@@ -7,8 +7,8 @@ use crate::rng::SeededRng;
 use crate::sprites::{
     draw_anniversary_cake, draw_banner, draw_cooking_cauldron, draw_cooking_tripod_frame,
     draw_festive_tent_lights, draw_halloween_pumpkin, draw_hero, draw_lantern_post, draw_mossy_log,
-    draw_pet, draw_runestone, draw_shelter, draw_treasure_chest, draw_wayfarer_post,
-    draw_weapon_rack,
+    draw_pet, draw_quest_board, draw_runestone, draw_scroll_lectern, draw_shelter,
+    draw_treasure_chest, draw_wayfarer_post, draw_weapon_rack,
 };
 
 use super::{
@@ -49,6 +49,14 @@ pub(super) fn draw_static_midground_props(
     // Poetic weathered mossy log with red-cap mushrooms in foreground left (x = 30..57, base_y = 94)
     if world.has_mossy_log {
         draw_mossy_log(canvas, 30, 94, &ctx.pal);
+    }
+
+    // PR quest noticeboard & code-review scroll lectern in open right-foreground clearing
+    if world.has_quest_board {
+        draw_quest_board(canvas, 204, 95, &ctx.pal);
+    }
+    if world.has_scroll_lectern {
+        draw_scroll_lectern(canvas, 228, 95, &ctx.pal);
     }
 }
 

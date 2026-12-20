@@ -805,3 +805,62 @@ pub fn draw_festive_tent_lights(
         }
     }
 }
+
+/// Draws a wooden PR quest noticeboard (`11x13`) with pinned parchment flyers and wax seal
+/// (unlocked at `20+` trailing-year pull requests).
+pub fn draw_quest_board(canvas: &mut Canvas, x: i32, base_y: i32, palette: &ScenePalette) {
+    let top = base_y - 12;
+    let outline = palette.fire.char_wood;
+    let parchment = Rgba8::rgb(242, 231, 204);
+    let ink = Rgba8::rgb(78, 60, 48);
+    let wax = palette.fire.crimson;
+
+    // Grounded oak support legs
+    canvas.fill_rect(x + 1, top + 8, 2, 5, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 8, top + 8, 2, 5, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 2, top + 8, 1, 4, palette.wood_dark, LayerTag::Prop);
+    canvas.fill_rect(x + 8, top + 8, 1, 4, palette.wood_dark, LayerTag::Prop);
+
+    // Pitched shingle cap & timber frame
+    canvas.fill_rect(x, top, 11, 1, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 1, top + 1, 9, 1, palette.wood_light, LayerTag::Prop);
+    canvas.fill_rect(x, top + 2, 11, 7, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 1, top + 2, 9, 6, palette.wood_mid, LayerTag::Prop);
+    canvas.fill_rect(x + 2, top + 3, 7, 4, palette.wood_dark, LayerTag::Prop);
+
+    // Two pinned parchment quest sheets with ink lines and red wax seal
+    canvas.fill_rect(x + 2, top + 3, 3, 4, parchment, LayerTag::Prop);
+    canvas.set(x + 3, top + 3, wax, LayerTag::Prop);
+    canvas.set(x + 3, top + 5, ink, LayerTag::Prop);
+
+    canvas.fill_rect(x + 6, top + 3, 3, 3, parchment, LayerTag::Prop);
+    canvas.set(x + 7, top + 3, palette.fire.gold, LayerTag::Prop);
+    canvas.set(x + 7, top + 5, ink, LayerTag::Prop);
+}
+
+/// Draws a carved oak code-review scroll lectern (`9x11`) holding an open parchment and quill
+/// (unlocked at `30+` trailing-year pull request reviews).
+pub fn draw_scroll_lectern(canvas: &mut Canvas, x: i32, base_y: i32, palette: &ScenePalette) {
+    let top = base_y - 10;
+    let outline = palette.fire.char_wood;
+    let parchment = Rgba8::rgb(246, 236, 212);
+    let ink = Rgba8::rgb(82, 62, 50);
+
+    // Stepped oak pedestal & stem
+    canvas.fill_rect(x + 2, base_y - 1, 5, 2, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 3, base_y - 1, 3, 1, palette.wood_mid, LayerTag::Prop);
+    canvas.fill_rect(x + 3, top + 4, 3, 5, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 4, top + 4, 1, 5, palette.wood_light, LayerTag::Prop);
+
+    // Angled desk shelf
+    canvas.fill_rect(x, top + 2, 9, 3, outline, LayerTag::Prop);
+    canvas.fill_rect(x + 1, top + 3, 7, 1, palette.wood_mid, LayerTag::Prop);
+
+    // Open parchment scroll with ink lines + upright feather quill
+    canvas.fill_rect(x + 1, top + 1, 7, 2, parchment, LayerTag::Prop);
+    canvas.set(x + 2, top + 2, ink, LayerTag::Prop);
+    canvas.set(x + 4, top + 2, ink, LayerTag::Prop);
+    canvas.set(x + 6, top + 1, palette.fire.gold, LayerTag::Prop);
+    canvas.set(x + 7, top, Rgba8::rgb(240, 244, 250), LayerTag::Prop);
+    canvas.set(x + 8, top - 1, palette.rune_glow, LayerTag::Prop);
+}
