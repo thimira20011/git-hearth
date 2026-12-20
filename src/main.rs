@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use git_hearth::model::DEFAULT_SCALE;
 use git_hearth::{
-    Biome, CampWorld, FormatSelection, GenerateReport, GenerateRequest, GeneratedArtifact,
-    GitHubStats, Hemisphere, HeroClass, MockPreset, OutputFormat, PetKind, Season, SimpleDate,
-    Theme, ThemeSelection, WorldOverrides, generate_assets, github, write_gallery_html,
-    write_preview_html,
+    Biome, CampWorld, ColorPalette, FormatSelection, GenerateReport, GenerateRequest,
+    GeneratedArtifact, GitHubStats, Hemisphere, HeroClass, MockPreset, PetKind, Season, SimpleDate,
+    Theme, ThemeSelection, WeatherOverride, WorldOverrides, generate_assets, github,
+    write_gallery_html, write_preview_html,
 };
 
 #[derive(Debug, Parser)]
@@ -76,6 +76,14 @@ struct GalleryArgs {
     #[arg(long)]
     hud: bool,
 
+    /// Color-scheme palette preset harmonized over every gallery card.
+    #[arg(long, value_enum, default_value_t = CliPalette::Default)]
+    palette: CliPalette,
+
+    /// Atmospheric weather override applied to every gallery card.
+    #[arg(long, value_enum, default_value_t = CliWeather::Auto)]
+    weather: CliWeather,
+
     /// Disable the rounded transparent corner mask and 1px diorama border.
     #[arg(long = "no-frame")]
     no_frame: bool,
@@ -135,6 +143,18 @@ struct GenerateArgs {
     /// Override companion pet independently of hero class.
     #[arg(long, value_enum, default_value_t = CliPet::Auto)]
     pet: CliPet,
+
+    /// Optional README color-scheme palette preset.
+    #[arg(long, value_enum, default_value_t = CliPalette::Default)]
+    palette: CliPalette,
+
+    /// Optional atmospheric weather override (`auto`, `clear`, `rain`, `mist`, `meteor`).
+    #[arg(long, value_enum, default_value_t = CliWeather::Auto)]
+    weather: CliWeather,
+
+    /// Blend languages from contributed organization and external repositories (GraphQL only).
+    #[arg(long = "include-org-repos")]
+    include_org_repos: bool,
 
     /// Offline showcase preset bypassing GitHub API calls.
     #[arg(long, value_enum, value_name = "PRESET")]
@@ -220,7 +240,9 @@ impl From<CliTheme> for ThemeSelection {
 enum CliFormat {
     Gif,
     Png,
+    Apng,
     Both,
+    All,
 }
 
 impl From<CliFormat> for FormatSelection {
@@ -228,7 +250,53 @@ impl From<CliFormat> for FormatSelection {
         match value {
             CliFormat::Gif => Self::Gif,
             CliFormat::Png => Self::Png,
+            CliFormat::Apng => Self::Apng,
             CliFormat::Both => Self::Both,
+            CliFormat::All => Self::All,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliPalette {
+    Default,
+    CatppuccinMocha,
+    TokyoNight,
+    Dracula,
+    Gruvbox,
+    Nord,
+}
+
+impl From<CliPalette> for ColorPalette {
+    fn from(value: CliPalette) -> Self {
+        match value {
+            CliPalette::Default => Self::Default,
+            CliPalette::CatppuccinMocha => Self::CatppuccinMocha,
+            CliPalette::TokyoNight => Self::TokyoNight,
+            CliPalette::Dracula => Self::Dracula,
+            CliPalette::Gruvbox => Self::Gruvbox,
+            CliPalette::Nord => Self::Nord,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliWeather {
+    Auto,
+    Clear,
+    Rain,
+    Mist,
+    Meteor,
+}
+
+impl From<CliWeather> for WeatherOverride {
+    fn from(value: CliWeather) -> Self {
+        match value {
+            CliWeather::Auto => Self::Auto,
+            CliWeather::Clear => Self::Clear,
+            CliWeather::Rain => Self::Rain,
+            CliWeather::Mist => Self::Mist,
+            CliWeather::Meteor => Self::Meteor,
         }
     }
 }
@@ -417,33 +485,71 @@ fn run_gallery(args: &GalleryArgs) -> Result<()> {
     let reference_date = args.date.unwrap_or_else(SimpleDate::today_utc);
     let themes: ThemeSelection = args.theme.into();
     let formats: FormatSelection = args.format.into();
+    let palette: ColorPalette = args.palette.into();
+    let weather: WeatherOverride = args.weather.into();
 
-    let mut rendered: Vec<(&'static str, GenerateReport)> =
-        Vec::with_capacity(MockPreset::all().len());
-    for &preset in MockPreset::all() {
-        let stats = github::mock_stats(preset, None);
-        let request = GenerateRequest {
-            stats,
-            reference_date,
-            overrides: WorldOverrides {
-                framed: !args.no_frame,
-                show_hud: args.hud,
-                enable_events: !args.no_events,
-                ..WorldOverrides::default()
-            },
-            hud_text: None,
-            themes,
-            formats,
-            scale: args.scale,
-            output_dir: args.output_dir.clone(),
-            prefix: preset.slug().to_owned(),
-        };
-        let report = generate_assets(&request)
-            .with_context(|| format!("failed to render gallery preset '{}'", preset.slug()))?;
+    fs::create_dir_all(&args.output_dir).with_context(|| {
+        format!(
+            "failed to create gallery output directory {}",
+            args.output_dir.display()
+        )
+    })?;
+
+    let presets = MockPreset::all();
+    let results: Vec<Result<(&'static str, GenerateReport)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = presets
+            .iter()
+            .map(|&preset| {
+                let output_dir = args.output_dir.clone();
+                let scale = args.scale;
+                let framed = !args.no_frame;
+                let show_hud = args.hud;
+                let enable_events = !args.no_events;
+                scope.spawn(move || {
+                    let stats = github::mock_stats(preset, None);
+                    let request = GenerateRequest {
+                        stats,
+                        reference_date,
+                        overrides: WorldOverrides {
+                            palette,
+                            weather,
+                            framed,
+                            show_hud,
+                            enable_events,
+                            ..WorldOverrides::default()
+                        },
+                        hud_text: None,
+                        themes,
+                        formats,
+                        scale,
+                        output_dir,
+                        prefix: preset.slug().to_owned(),
+                    };
+                    let report = generate_assets(&request).with_context(|| {
+                        format!("failed to render gallery preset '{}'", preset.slug())
+                    })?;
+                    Ok((preset.slug(), report))
+                })
+            })
+            .collect();
+
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("gallery rendering worker panicked")))
+            })
+            .collect()
+    });
+
+    let mut rendered: Vec<(&'static str, GenerateReport)> = Vec::with_capacity(presets.len());
+    for item in results {
+        let (slug, report) = item?;
         if args.verbose {
             log_verbose_summary(&report, reference_date, None, None);
         }
-        rendered.push((preset.slug(), report));
+        rendered.push((slug, report));
     }
 
     let entries: Vec<(&str, &GenerateReport)> = rendered
@@ -530,10 +636,13 @@ fn run_generate(args: GenerateArgs) -> Result<()> {
                 "notice: no --token / GITHUB_TOKEN provided; using public REST fallback (estimated stats — set GITHUB_TOKEN for full GraphQL contribution history)"
             );
         }
-        let stats = github::fetch_user_stats_with_endpoint(
+        let stats = github::fetch_user_stats_with_options(
             username,
             token,
-            args.api_url.as_deref(),
+            github::FetchOptions {
+                graphql_endpoint: args.api_url.as_deref(),
+                include_org_repos: args.include_org_repos,
+            },
             reference_date,
         )
         .with_context(|| format!("failed to fetch GitHub stats for '{username}'"))?;
@@ -549,6 +658,8 @@ fn run_generate(args: GenerateArgs) -> Result<()> {
             hemisphere: args.hemisphere.into(),
             hero_class: args.hero_class.into(),
             pet: args.pet.into(),
+            palette: args.palette.into(),
+            weather: args.weather.into(),
             framed: !args.no_frame,
             show_hud: args.hud,
             enable_events: !args.no_events,
@@ -616,10 +727,7 @@ fn write_stats_json(
 }
 
 fn artifact_to_json(artifact: &GeneratedArtifact) -> ArtifactJson<'_> {
-    let format = match artifact.format {
-        OutputFormat::Gif => "gif",
-        OutputFormat::Png => "png",
-    };
+    let format = artifact.format.as_str();
     let filename = artifact.path.file_name().and_then(|name| name.to_str());
     ArtifactJson {
         theme: artifact.theme,
@@ -708,7 +816,7 @@ mod tests {
             "--theme",
             "dark",
             "--format",
-            "gif",
+            "all",
             "--biome",
             "coastal-cliff",
             "--season",
@@ -719,6 +827,11 @@ mod tests {
             "forge-knight",
             "--pet",
             "camp-cat",
+            "--palette",
+            "tokyo-night",
+            "--weather",
+            "rain",
+            "--include-org-repos",
             "--mock",
             "rust-veteran",
             "--api-url",
@@ -748,12 +861,15 @@ mod tests {
         };
         assert_eq!(args.user.as_deref(), Some("octocat"));
         assert_eq!(args.theme, CliTheme::Dark);
-        assert_eq!(args.format, CliFormat::Gif);
+        assert_eq!(args.format, CliFormat::All);
         assert_eq!(args.biome, CliBiome::CoastalCliff);
         assert_eq!(args.season, CliSeason::Winter);
         assert_eq!(args.hemisphere, CliHemisphere::South);
         assert_eq!(args.hero_class, CliHeroClass::ForgeKnight);
         assert_eq!(args.pet, CliPet::CampCat);
+        assert_eq!(args.palette, CliPalette::TokyoNight);
+        assert_eq!(args.weather, CliWeather::Rain);
+        assert!(args.include_org_repos);
         assert_eq!(args.mock, Some(CliMockPreset::RustVeteran));
         assert_eq!(
             args.api_url.as_deref(),

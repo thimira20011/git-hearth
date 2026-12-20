@@ -15,7 +15,8 @@ pub use pets::draw_pet;
 pub use props::{
     draw_anniversary_cake, draw_banner, draw_cooking_cauldron, draw_cooking_tripod,
     draw_cooking_tripod_frame, draw_festive_tent_lights, draw_halloween_pumpkin, draw_lantern_post,
-    draw_mossy_log, draw_runestone, draw_treasure_chest, draw_wayfarer_post, draw_weapon_rack,
+    draw_mossy_log, draw_quest_board, draw_runestone, draw_scroll_lectern, draw_treasure_chest,
+    draw_wayfarer_post, draw_weapon_rack,
 };
 pub use shelters::draw_shelter;
 

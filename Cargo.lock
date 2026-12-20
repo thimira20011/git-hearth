@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "git-hearth"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "git-hearth-wasm"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "git-hearth",
  "serde",

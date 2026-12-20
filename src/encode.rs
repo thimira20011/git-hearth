@@ -1,4 +1,4 @@
-//! Sans-IO PNG and delta-compressed Global-Palette `GIF89a` encoders with nearest-neighbor scaling.
+//! Sans-IO PNG, lossless APNG, and delta-compressed Global-Palette `GIF89a` encoders with nearest-neighbor scaling.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -368,8 +368,8 @@ pub fn encode_png<W: Write>(canvas: &Canvas, scale: u8, writer: W) -> Result<()>
 }
 
 /// Encodes animated `frames` scaled by `scale` (`1..=4`) into a looping `GIF89a` with a shared
-/// global color table, transparent index `0`, [`gif::DisposalMethod::Keep`], and per-frame
-/// dirty-rectangle delta cropping.
+/// global color table, transparent index `0`, [`gif::DisposalMethod::Keep`], per-frame
+/// dirty-rectangle delta cropping, and consecutive identical-frame delay coalescing.
 ///
 /// # Errors
 ///
@@ -378,34 +378,7 @@ pub fn encode_png<W: Write>(canvas: &Canvas, scale: u8, writer: W) -> Result<()>
 /// Returns [`HearthError::Encode`] if the GIF encoder or underlying writer fails.
 pub fn encode_gif<W: Write>(frames: &[Canvas], scale: u8, delay_cs: u16, writer: W) -> Result<()> {
     validate_scale(scale)?;
-    let Some(first) = frames.first() else {
-        return Err(HearthError::InvalidInput {
-            field: "frames",
-            reason: String::from("at least one frame is required"),
-        });
-    };
-    let native_w = first.width();
-    let native_h = first.height();
-    if native_w == 0 || native_h == 0 {
-        return Err(HearthError::InvalidInput {
-            field: "frames",
-            reason: String::from("frame dimensions must be non-zero"),
-        });
-    }
-    for (idx, frame) in frames.iter().enumerate().skip(1) {
-        if frame.width() != native_w || frame.height() != native_h {
-            return Err(HearthError::InvalidInput {
-                field: "frames",
-                reason: format!(
-                    "frame {idx} dimensions {}x{} do not match {}x{}",
-                    frame.width(),
-                    frame.height(),
-                    native_w,
-                    native_h
-                ),
-            });
-        }
-    }
+    let (native_w, native_h) = validate_frames(frames)?;
 
     let scale_u16 = u16::from(scale);
     let export_w = native_w
@@ -447,47 +420,42 @@ pub fn encode_gif<W: Write>(frames: &[Canvas], scale: u8, delay_cs: u16, writer:
     let mut color_cache: HashMap<(u8, u8, u8), u8> = HashMap::with_capacity(512);
     let mut prev_indices = Vec::with_capacity(pixel_count);
     let mut cur_indices = Vec::with_capacity(pixel_count);
-    let mut delta_native = Vec::with_capacity(pixel_count);
+    let mut pending_native = Vec::with_capacity(pixel_count);
     let mut row_buf = Vec::with_capacity(native_width * scale_usize);
     let mut export_buf = Vec::with_capacity(pixel_count * scale_usize * scale_usize);
 
     // Frame 0: emit full canvas so the initial image and loop restarts refresh every interior pixel.
-    map_frame_indices(first, &palette, &mut color_cache, &mut prev_indices);
-    upscale_index_rect(
-        &prev_indices,
-        native_width,
-        scale_usize,
-        &mut row_buf,
-        &mut export_buf,
-    );
-    let first_gif_frame = gif::Frame {
-        delay: delay_cs,
-        dispose: gif::DisposalMethod::Keep,
-        transparent: Some(TRANSPARENT_INDEX),
-        left: 0,
-        top: 0,
-        width: export_w,
-        height: export_h,
-        palette: None,
-        buffer: Cow::Borrowed(&export_buf),
-        ..gif::Frame::default()
-    };
-    encoder
-        .write_frame(&first_gif_frame)
-        .map_err(|err| HearthError::Encode {
-            format: OutputFormat::Gif,
-            message: err.to_string(),
-        })?;
+    map_frame_indices(&frames[0], &palette, &mut color_cache, &mut prev_indices);
+    pending_native.extend_from_slice(&prev_indices);
+    let mut pending_rect = (0_usize, 0_usize, native_width, native_height);
+    let mut pending_delay = delay_cs;
 
-    // Frames 1..: crop to the exact dirty native bounding box and write transparent index 0 for unchanged pixels.
     for frame in frames.iter().skip(1) {
         map_frame_indices(frame, &palette, &mut color_cache, &mut cur_indices);
         let dirty = find_dirty_bounds(&prev_indices, &cur_indices, native_width, native_height);
 
-        let (box_left, box_top, box_w, box_h) = if let Some((min_x, min_y, max_x, max_y)) = dirty {
+        if dirty.is_none() {
+            if let Some(combined) = pending_delay.checked_add(delay_cs) {
+                pending_delay = combined;
+                continue;
+            }
+        }
+
+        // Flush previous pending frame before recording the new delta.
+        write_gif_rect_frame(
+            &mut encoder,
+            &pending_native,
+            pending_rect,
+            scale_u16,
+            pending_delay,
+            &mut row_buf,
+            &mut export_buf,
+        )?;
+
+        if let Some((min_x, min_y, max_x, max_y)) = dirty {
             let bw = max_x - min_x + 1;
             let bh = max_y - min_y + 1;
-            delta_native.clear();
+            pending_native.clear();
             for py in min_y..=max_y {
                 let start = py * native_width + min_x;
                 let end = py * native_width + max_x;
@@ -495,52 +463,547 @@ pub fn encode_gif<W: Write>(frames: &[Canvas], scale: u8, delay_cs: u16, writer:
                     .iter()
                     .zip(&cur_indices[start..=end])
                 {
-                    delta_native.push(if cur == prev { TRANSPARENT_INDEX } else { cur });
+                    pending_native.push(if cur == prev { TRANSPARENT_INDEX } else { cur });
                 }
             }
-            (min_x, min_y, bw, bh)
+            pending_rect = (min_x, min_y, bw, bh);
+            std::mem::swap(&mut prev_indices, &mut cur_indices);
         } else {
-            // Identical frame: emit a 1x1 transparent no-op frame to preserve exact timing.
-            delta_native.clear();
-            delta_native.push(TRANSPARENT_INDEX);
-            (0, 0, 1, 1)
-        };
-
-        upscale_index_rect(
-            &delta_native,
-            box_w,
-            scale_usize,
-            &mut row_buf,
-            &mut export_buf,
-        );
-
-        let gif_frame = gif::Frame {
-            delay: delay_cs,
-            dispose: gif::DisposalMethod::Keep,
-            transparent: Some(TRANSPARENT_INDEX),
-            left: (box_left as u16) * scale_u16,
-            top: (box_top as u16) * scale_u16,
-            width: (box_w as u16) * scale_u16,
-            height: (box_h as u16) * scale_u16,
-            palette: None,
-            buffer: Cow::Borrowed(&export_buf),
-            ..gif::Frame::default()
-        };
-        encoder
-            .write_frame(&gif_frame)
-            .map_err(|err| HearthError::Encode {
-                format: OutputFormat::Gif,
-                message: err.to_string(),
-            })?;
-
-        std::mem::swap(&mut prev_indices, &mut cur_indices);
+            // Overflow fallback when total delay exceeds u16::MAX: emit 1x1 transparent no-op frame.
+            pending_native.clear();
+            pending_native.push(TRANSPARENT_INDEX);
+            pending_rect = (0, 0, 1, 1);
+        }
+        pending_delay = delay_cs;
     }
+
+    write_gif_rect_frame(
+        &mut encoder,
+        &pending_native,
+        pending_rect,
+        scale_u16,
+        pending_delay,
+        &mut row_buf,
+        &mut export_buf,
+    )?;
 
     let _ = encoder.into_inner().map_err(|err| HearthError::Encode {
         format: OutputFormat::Gif,
         message: err.to_string(),
     })?;
     Ok(())
+}
+
+fn write_gif_rect_frame<W: Write>(
+    encoder: &mut gif::Encoder<W>,
+    native_rect: &[u8],
+    rect: (usize, usize, usize, usize),
+    scale_u16: u16,
+    delay_cs: u16,
+    row_buf: &mut Vec<u8>,
+    export_buf: &mut Vec<u8>,
+) -> Result<()> {
+    let (box_left, box_top, box_w, box_h) = rect;
+    upscale_index_rect(
+        native_rect,
+        box_w,
+        usize::from(scale_u16),
+        row_buf,
+        export_buf,
+    );
+    let gif_frame = gif::Frame {
+        delay: delay_cs,
+        dispose: gif::DisposalMethod::Keep,
+        transparent: Some(TRANSPARENT_INDEX),
+        left: (box_left as u16) * scale_u16,
+        top: (box_top as u16) * scale_u16,
+        width: (box_w as u16) * scale_u16,
+        height: (box_h as u16) * scale_u16,
+        palette: None,
+        buffer: Cow::Borrowed(export_buf),
+        ..gif::Frame::default()
+    };
+    encoder
+        .write_frame(&gif_frame)
+        .map_err(|err| HearthError::Encode {
+            format: OutputFormat::Gif,
+            message: err.to_string(),
+        })
+}
+
+fn validate_frames(frames: &[Canvas]) -> Result<(u16, u16)> {
+    let Some(first) = frames.first() else {
+        return Err(HearthError::InvalidInput {
+            field: "frames",
+            reason: String::from("at least one frame is required"),
+        });
+    };
+    let native_w = first.width();
+    let native_h = first.height();
+    if native_w == 0 || native_h == 0 {
+        return Err(HearthError::InvalidInput {
+            field: "frames",
+            reason: String::from("frame dimensions must be non-zero"),
+        });
+    }
+    for (idx, frame) in frames.iter().enumerate().skip(1) {
+        if frame.width() != native_w || frame.height() != native_h {
+            return Err(HearthError::InvalidInput {
+                field: "frames",
+                reason: format!(
+                    "frame {idx} dimensions {}x{} do not match {}x{}",
+                    frame.width(),
+                    frame.height(),
+                    native_w,
+                    native_h
+                ),
+            });
+        }
+    }
+    Ok((native_w, native_h))
+}
+
+struct PendingApngIndexed {
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+    delay_cs: u16,
+    indices: Vec<u8>,
+}
+
+struct PendingApngRgba {
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+    delay_cs: u16,
+    pixels: Vec<Rgba8>,
+}
+
+/// Encodes animated `frames` scaled by `scale` (`1..=4`) into an infinitely looping, lossless
+/// Animated PNG (`APNG`) with dirty-rectangle delta cropping and consecutive-frame delay coalescing.
+///
+/// Uses lossless indexed-color `APNG` (`PLTE` + `tRNS`, `NoFilter`) whenever at most 255 unique
+/// opaque colors appear across all frames, and lossless full-color `RGBA8` `APNG` otherwise.
+///
+/// # Errors
+///
+/// Returns [`HearthError::InvalidInput`] if `scale` is outside `1..=4` or `frames` is empty or
+/// has zero/mismatched dimensions, or [`HearthError::Encode`] if the PNG encoder or writer fails.
+pub fn encode_apng<W: Write>(frames: &[Canvas], scale: u8, delay_cs: u16, writer: W) -> Result<()> {
+    validate_scale(scale)?;
+    let (native_w, native_h) = validate_frames(frames)?;
+
+    let export_w = u32::from(native_w) * u32::from(scale);
+    let export_h = u32::from(native_h) * u32::from(scale);
+    let native_width = usize::from(native_w);
+    let native_height = usize::from(native_h);
+    let scale_usize = usize::from(scale);
+    let scale_u32 = u32::from(scale);
+
+    // Check if all unique opaque colors across every frame fit losslessly in a 255-color palette.
+    let mut unique_opaque: BTreeSet<(u8, u8, u8)> = BTreeSet::new();
+    let mut overflow = false;
+    'scan: for frame in frames {
+        for &pixel in frame.pixels() {
+            if pixel.is_transparent() {
+                continue;
+            }
+            if unique_opaque.insert((pixel.r, pixel.g, pixel.b))
+                && unique_opaque.len() > MAX_OPAQUE_COLORS
+            {
+                overflow = true;
+                break 'scan;
+            }
+        }
+    }
+
+    if overflow {
+        encode_apng_rgba(
+            frames,
+            native_width,
+            native_height,
+            scale_usize,
+            scale_u32,
+            export_w,
+            export_h,
+            delay_cs,
+            writer,
+        )
+    } else {
+        encode_apng_indexed(
+            frames,
+            &unique_opaque,
+            native_width,
+            native_height,
+            scale_usize,
+            scale_u32,
+            export_w,
+            export_h,
+            delay_cs,
+            writer,
+        )
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal APNG encoder helper sharing validated precomputed geometry"
+)]
+fn encode_apng_indexed<W: Write>(
+    frames: &[Canvas],
+    unique_opaque: &BTreeSet<(u8, u8, u8)>,
+    native_width: usize,
+    native_height: usize,
+    scale_usize: usize,
+    scale_u32: u32,
+    export_w: u32,
+    export_h: u32,
+    delay_cs: u16,
+    writer: W,
+) -> Result<()> {
+    let mut palette_rgb = Vec::with_capacity((1 + unique_opaque.len()) * 3);
+    palette_rgb.extend_from_slice(&[0, 0, 0]);
+    let mut lookup: HashMap<(u8, u8, u8), u8> = HashMap::with_capacity(unique_opaque.len());
+    for (idx_offset, &(red, green, blue)) in unique_opaque.iter().enumerate() {
+        let pal_idx = (idx_offset + 1) as u8;
+        palette_rgb.extend_from_slice(&[red, green, blue]);
+        lookup.insert((red, green, blue), pal_idx);
+    }
+
+    let map_exact = |canvas: &Canvas| -> Vec<u8> {
+        canvas
+            .pixels()
+            .iter()
+            .map(|&px| {
+                if px.is_transparent() {
+                    TRANSPARENT_INDEX
+                } else {
+                    lookup
+                        .get(&(px.r, px.g, px.b))
+                        .copied()
+                        .unwrap_or(TRANSPARENT_INDEX)
+                }
+            })
+            .collect()
+    };
+
+    let mut prev = map_exact(&frames[0]);
+    let mut coalesced: Vec<PendingApngIndexed> = Vec::with_capacity(frames.len());
+    coalesced.push(PendingApngIndexed {
+        left: 0,
+        top: 0,
+        width: native_width,
+        height: native_height,
+        delay_cs,
+        indices: prev.clone(),
+    });
+
+    for frame in frames.iter().skip(1) {
+        let cur = map_exact(frame);
+        let dirty = find_dirty_bounds(&prev, &cur, native_width, native_height);
+        if dirty.is_none() {
+            if let Some(last) = coalesced.last_mut() {
+                if let Some(combined) = last.delay_cs.checked_add(delay_cs) {
+                    last.delay_cs = combined;
+                    continue;
+                }
+            }
+        }
+        if let Some((min_x, min_y, max_x, max_y)) = dirty {
+            let bw = max_x - min_x + 1;
+            let bh = max_y - min_y + 1;
+            let mut delta = Vec::with_capacity(bw * bh);
+            for py in min_y..=max_y {
+                let start = py * native_width + min_x;
+                let end = py * native_width + max_x;
+                for (&p, &c) in prev[start..=end].iter().zip(&cur[start..=end]) {
+                    delta.push(if c == p { TRANSPARENT_INDEX } else { c });
+                }
+            }
+            coalesced.push(PendingApngIndexed {
+                left: min_x,
+                top: min_y,
+                width: bw,
+                height: bh,
+                delay_cs,
+                indices: delta,
+            });
+            prev = cur;
+        } else {
+            coalesced.push(PendingApngIndexed {
+                left: 0,
+                top: 0,
+                width: 1,
+                height: 1,
+                delay_cs,
+                indices: vec![TRANSPARENT_INDEX],
+            });
+        }
+    }
+
+    let frame_count = u32::try_from(coalesced.len()).map_err(|_| HearthError::Encode {
+        format: OutputFormat::Apng,
+        message: String::from("frame count exceeds u32::MAX"),
+    })?;
+    let mut encoder = png::Encoder::new(writer, export_w, export_h);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::High);
+    encoder.set_color(png::ColorType::Indexed);
+    encoder.set_filter(png::Filter::NoFilter);
+    encoder.set_palette(palette_rgb);
+    encoder.set_trns(vec![0_u8]);
+    encoder
+        .set_animated(frame_count, 0)
+        .map_err(apng_encode_err)?;
+    encoder
+        .set_dispose_op(png::DisposeOp::None)
+        .map_err(apng_encode_err)?;
+    encoder
+        .set_blend_op(png::BlendOp::Source)
+        .map_err(apng_encode_err)?;
+    encoder
+        .set_frame_delay(coalesced[0].delay_cs, 100)
+        .map_err(apng_encode_err)?;
+
+    let mut png_writer = encoder.write_header().map_err(apng_encode_err)?;
+    let mut row_buf = Vec::with_capacity(native_width * scale_usize);
+    let mut export_buf =
+        Vec::with_capacity(native_width * native_height * scale_usize * scale_usize);
+
+    for (idx, pending) in coalesced.iter().enumerate() {
+        if idx > 0 {
+            png_writer
+                .set_blend_op(png::BlendOp::Over)
+                .map_err(apng_encode_err)?;
+            png_writer.reset_frame_position().map_err(apng_encode_err)?;
+            png_writer
+                .set_frame_dimension(
+                    (pending.width as u32) * scale_u32,
+                    (pending.height as u32) * scale_u32,
+                )
+                .map_err(apng_encode_err)?;
+            png_writer
+                .set_frame_position(
+                    (pending.left as u32) * scale_u32,
+                    (pending.top as u32) * scale_u32,
+                )
+                .map_err(apng_encode_err)?;
+            png_writer
+                .set_frame_delay(pending.delay_cs, 100)
+                .map_err(apng_encode_err)?;
+        }
+        upscale_index_rect(
+            &pending.indices,
+            pending.width,
+            scale_usize,
+            &mut row_buf,
+            &mut export_buf,
+        );
+        png_writer
+            .write_image_data(&export_buf)
+            .map_err(apng_encode_err)?;
+    }
+
+    png_writer.finish().map_err(apng_encode_err)?;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal APNG encoder helper sharing validated precomputed geometry"
+)]
+fn encode_apng_rgba<W: Write>(
+    frames: &[Canvas],
+    native_width: usize,
+    native_height: usize,
+    scale_usize: usize,
+    scale_u32: u32,
+    export_w: u32,
+    export_h: u32,
+    delay_cs: u16,
+    writer: W,
+) -> Result<()> {
+    let mut prev: Vec<Rgba8> = frames[0].pixels().to_vec();
+    let mut coalesced: Vec<PendingApngRgba> = Vec::with_capacity(frames.len());
+    coalesced.push(PendingApngRgba {
+        left: 0,
+        top: 0,
+        width: native_width,
+        height: native_height,
+        delay_cs,
+        pixels: prev.clone(),
+    });
+
+    for frame in frames.iter().skip(1) {
+        let cur = frame.pixels();
+        let dirty = find_dirty_bounds_rgba(&prev, cur, native_width, native_height);
+        if dirty.is_none() {
+            if let Some(last) = coalesced.last_mut() {
+                if let Some(combined) = last.delay_cs.checked_add(delay_cs) {
+                    last.delay_cs = combined;
+                    continue;
+                }
+            }
+        }
+        if let Some((min_x, min_y, max_x, max_y)) = dirty {
+            let bw = max_x - min_x + 1;
+            let bh = max_y - min_y + 1;
+            let mut delta = Vec::with_capacity(bw * bh);
+            for py in min_y..=max_y {
+                let start = py * native_width + min_x;
+                let end = py * native_width + max_x;
+                for (&p, &c) in prev[start..=end].iter().zip(&cur[start..=end]) {
+                    delta.push(if c == p { Rgba8::TRANSPARENT } else { c });
+                }
+            }
+            coalesced.push(PendingApngRgba {
+                left: min_x,
+                top: min_y,
+                width: bw,
+                height: bh,
+                delay_cs,
+                pixels: delta,
+            });
+            prev.clear();
+            prev.extend_from_slice(cur);
+        } else {
+            coalesced.push(PendingApngRgba {
+                left: 0,
+                top: 0,
+                width: 1,
+                height: 1,
+                delay_cs,
+                pixels: vec![Rgba8::TRANSPARENT],
+            });
+        }
+    }
+
+    let frame_count = u32::try_from(coalesced.len()).map_err(|_| HearthError::Encode {
+        format: OutputFormat::Apng,
+        message: String::from("frame count exceeds u32::MAX"),
+    })?;
+    let mut encoder = png::Encoder::new(writer, export_w, export_h);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::High);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder
+        .set_animated(frame_count, 0)
+        .map_err(apng_encode_err)?;
+    encoder
+        .set_dispose_op(png::DisposeOp::None)
+        .map_err(apng_encode_err)?;
+    encoder
+        .set_blend_op(png::BlendOp::Source)
+        .map_err(apng_encode_err)?;
+    encoder
+        .set_frame_delay(coalesced[0].delay_cs, 100)
+        .map_err(apng_encode_err)?;
+
+    let mut png_writer = encoder.write_header().map_err(apng_encode_err)?;
+    let mut row_buf = Vec::with_capacity(native_width * scale_usize * 4);
+    let mut export_buf =
+        Vec::with_capacity(native_width * native_height * scale_usize * scale_usize * 4);
+
+    for (idx, pending) in coalesced.iter().enumerate() {
+        if idx > 0 {
+            png_writer
+                .set_blend_op(png::BlendOp::Over)
+                .map_err(apng_encode_err)?;
+            png_writer.reset_frame_position().map_err(apng_encode_err)?;
+            png_writer
+                .set_frame_dimension(
+                    (pending.width as u32) * scale_u32,
+                    (pending.height as u32) * scale_u32,
+                )
+                .map_err(apng_encode_err)?;
+            png_writer
+                .set_frame_position(
+                    (pending.left as u32) * scale_u32,
+                    (pending.top as u32) * scale_u32,
+                )
+                .map_err(apng_encode_err)?;
+            png_writer
+                .set_frame_delay(pending.delay_cs, 100)
+                .map_err(apng_encode_err)?;
+        }
+        upscale_rgba_rect(
+            &pending.pixels,
+            pending.width,
+            scale_usize,
+            &mut row_buf,
+            &mut export_buf,
+        );
+        png_writer
+            .write_image_data(&export_buf)
+            .map_err(apng_encode_err)?;
+    }
+
+    png_writer.finish().map_err(apng_encode_err)?;
+    Ok(())
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used directly as Result::map_err callback"
+)]
+fn apng_encode_err(err: png::EncodingError) -> HearthError {
+    HearthError::Encode {
+        format: OutputFormat::Apng,
+        message: err.to_string(),
+    }
+}
+
+fn find_dirty_bounds_rgba(
+    prev: &[Rgba8],
+    cur: &[Rgba8],
+    width: usize,
+    height: usize,
+) -> Option<(usize, usize, usize, usize)> {
+    let mut bounds: Option<(usize, usize, usize, usize)> = None;
+    for py in 0..height {
+        let row_off = py * width;
+        let prev_row = &prev[row_off..row_off + width];
+        let cur_row = &cur[row_off..row_off + width];
+        if prev_row == cur_row {
+            continue;
+        }
+        for (px, (&prev_px, &cur_px)) in prev_row.iter().zip(cur_row.iter()).enumerate() {
+            if prev_px != cur_px {
+                if let Some((min_x, min_y, max_x, max_y)) = &mut bounds {
+                    *min_x = (*min_x).min(px);
+                    *min_y = (*min_y).min(py);
+                    *max_x = (*max_x).max(px);
+                    *max_y = (*max_y).max(py);
+                } else {
+                    bounds = Some((px, py, px, py));
+                }
+            }
+        }
+    }
+    bounds
+}
+
+fn upscale_rgba_rect(
+    native_pixels: &[Rgba8],
+    native_width: usize,
+    scale: usize,
+    row_buf: &mut Vec<u8>,
+    out: &mut Vec<u8>,
+) {
+    out.clear();
+    for src_row in native_pixels.chunks_exact(native_width) {
+        row_buf.clear();
+        for &px in src_row {
+            for _ in 0..scale {
+                row_buf.extend_from_slice(&[px.r, px.g, px.b, px.a]);
+            }
+        }
+        for _ in 0..scale {
+            out.extend_from_slice(row_buf);
+        }
+    }
 }
 
 fn map_frame_indices(
@@ -639,6 +1102,20 @@ pub fn write_png_file(canvas: &Canvas, scale: u8, path: &Path) -> Result<u64> {
 pub fn write_gif_file(frames: &[Canvas], scale: u8, delay_cs: u16, path: &Path) -> Result<u64> {
     let mut encoded = Vec::new();
     encode_gif(frames, scale, delay_cs, &mut encoded)?;
+    write_buffered_bytes(path, &encoded)
+}
+
+/// Buffered convenience wrapper encoding and writing a lossless Animated PNG (`APNG`) to `path`.
+///
+/// Returns the exact number of bytes written.
+///
+/// # Errors
+///
+/// Returns [`HearthError::InvalidInput`] or [`HearthError::Encode`] if APNG encoding fails, or
+/// [`HearthError::Io`] if creating or writing `path` fails.
+pub fn write_apng_file(frames: &[Canvas], scale: u8, delay_cs: u16, path: &Path) -> Result<u64> {
+    let mut encoded = Vec::new();
+    encode_apng(frames, scale, delay_cs, &mut encoded)?;
     write_buffered_bytes(path, &encoded)
 }
 
@@ -830,19 +1307,17 @@ mod tests {
         let export_w = usize::from(decoder.width());
         let export_h = usize::from(decoder.height());
         let mut composited = vec![0_u8; export_w * export_h * 4];
+        let mut timeline_idx = 0_usize;
+        let mut emitted_frames = 0_usize;
 
-        for (frame_idx, expected_canvas) in frames.iter().enumerate() {
-            let gif_frame = decoder
-                .read_next_frame()
-                .expect("decode next frame")
-                .expect("frame present");
-            assert_eq!(gif_frame.delay, delay);
+        while let Some(gif_frame) = decoder.read_next_frame().expect("decode next frame") {
             assert_eq!(gif_frame.dispose, gif::DisposalMethod::Keep);
             assert_eq!(gif_frame.transparent, Some(0));
             assert!(gif_frame.palette.is_none());
+            assert_eq!(gif_frame.delay % delay, 0);
 
             // Delta frames after frame 0 must be cropped smaller than full canvas.
-            if frame_idx > 0 {
+            if emitted_frames > 0 {
                 assert!(gif_frame.width < 48);
                 assert!(gif_frame.height < 32);
             }
@@ -863,10 +1338,70 @@ mod tests {
                 }
             }
 
-            let expected_rgba = expected_canvas.upscale_rgba_bytes(scale);
-            assert_eq!(composited, expected_rgba);
+            let ticks = usize::from(gif_frame.delay / delay);
+            for _ in 0..ticks {
+                let expected_rgba = frames[timeline_idx].upscale_rgba_bytes(scale);
+                assert_eq!(composited, expected_rgba);
+                timeline_idx += 1;
+            }
+            emitted_frames += 1;
         }
-        assert!(decoder.read_next_frame().expect("eof check").is_none());
+        assert_eq!(timeline_idx, frames.len());
+        // Frame 3 matches frame 2 in make_framed_animation, so delay coalescing emits 3 GIF frames.
+        assert_eq!(emitted_frames, 3);
+    }
+
+    #[test]
+    fn apng_encodes_lossless_indexed_and_rgba_with_coalesced_frames() {
+        let frames = make_framed_animation();
+        let delay = crate::model::FRAME_DELAY_CS;
+
+        let mut apng_bytes = Vec::new();
+        encode_apng(&frames, 2, delay, &mut apng_bytes).expect("indexed apng encodes");
+        assert!(apng_bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
+
+        let mut decoder = png::Decoder::new(Cursor::new(apng_bytes.as_slice()));
+        decoder.set_transformations(png::Transformations::EXPAND);
+        let reader = decoder.read_info().expect("apng header decodes");
+        assert_eq!(reader.info().width, 48);
+        assert_eq!(reader.info().height, 32);
+        assert_eq!(reader.info().color_type, png::ColorType::Indexed);
+        let ac = reader
+            .info()
+            .animation_control()
+            .expect("acTL animation control present");
+        // 4 input frames with frame 3 == frame 2 coalesce cleanly to 3 APNG frames, looping infinitely.
+        assert_eq!(ac.num_frames, 3);
+        assert_eq!(ac.num_plays, 0);
+
+        // Rich (>255 colors) animation falls back losslessly to RGBA8 APNG.
+        let mut rich_a = Canvas::new(20, 20);
+        for py in 0..20_i32 {
+            for px in 0..20_i32 {
+                rich_a.set(
+                    px,
+                    py,
+                    Rgba8::rgb((px * 12) as u8, (py * 12) as u8, ((px + py) * 6) as u8),
+                    LayerTag::Background,
+                );
+            }
+        }
+        let mut rich_b = rich_a.clone();
+        rich_b.set(5, 5, Rgba8::rgb(255, 255, 255), LayerTag::Fire);
+        let mut rich_apng = Vec::new();
+        encode_apng(&[rich_a, rich_b], 1, delay, &mut rich_apng).expect("rgba apng encodes");
+        let rich_reader = png::Decoder::new(Cursor::new(rich_apng.as_slice()))
+            .read_info()
+            .expect("rich apng header");
+        assert_eq!(rich_reader.info().color_type, png::ColorType::Rgba);
+        assert_eq!(
+            rich_reader
+                .info()
+                .animation_control()
+                .expect("acTL present")
+                .num_frames,
+            2
+        );
     }
 
     #[test]

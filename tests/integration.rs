@@ -295,50 +295,53 @@ fn gate2_seamless_loop_and_gif_png_decode_roundtrip_preserve_transparency() {
                 }
             }
 
-            let native_canvas = &frames[decoded_count];
-            let scale_usize = usize::from(scale);
+            for _ in 0..usize::from(gif_frame.delay / FRAME_DELAY_CS) {
+                let native_canvas = &frames[decoded_count];
+                let scale_usize = usize::from(scale);
 
-            for ny in 0..NATIVE_HEIGHT {
-                for nx in 0..NATIVE_WIDTH {
-                    let native_px = native_canvas
-                        .get(i32::from(nx), i32::from(ny))
-                        .expect("in-bounds native pixel");
-                    let is_exterior = is_rounded_corner_exterior(nx, ny);
-                    assert_eq!(
-                        native_px.is_transparent(),
-                        is_exterior,
-                        "native transparency mismatch at ({nx},{ny}) frame {decoded_count}"
-                    );
-
-                    let expected_rgba = if is_exterior {
-                        [0_u8, 0, 0, 0]
-                    } else {
-                        let idx = usize::from(palette.map_color(native_px));
-                        assert!(
-                            idx > 0,
-                            "opaque interior pixel mapped to transparent slot 0"
+                for ny in 0..NATIVE_HEIGHT {
+                    for nx in 0..NATIVE_WIDTH {
+                        let native_px = native_canvas
+                            .get(i32::from(nx), i32::from(ny))
+                            .expect("in-bounds native pixel");
+                        let is_exterior = is_rounded_corner_exterior(nx, ny);
+                        assert_eq!(
+                            native_px.is_transparent(),
+                            is_exterior,
+                            "native transparency mismatch at ({nx},{ny}) frame {decoded_count}"
                         );
-                        [
-                            palette_rgb[idx * 3],
-                            palette_rgb[idx * 3 + 1],
-                            palette_rgb[idx * 3 + 2],
-                            255,
-                        ]
-                    };
 
-                    for sy in 0..scale_usize {
-                        for sx in 0..scale_usize {
-                            let gx = usize::from(nx) * scale_usize + sx;
-                            let gy = usize::from(ny) * scale_usize + sy;
-                            let idx = (gy * screen_width + gx) * 4;
-                            let actual = &composite[idx..idx + 4];
-                            assert_eq!(
-                                actual, &expected_rgba,
-                                "GIF mismatch at ({gx},{gy}) f={decoded_count} {theme:?}"
+                        let expected_rgba = if is_exterior {
+                            [0_u8, 0, 0, 0]
+                        } else {
+                            let idx = usize::from(palette.map_color(native_px));
+                            assert!(
+                                idx > 0,
+                                "opaque interior pixel mapped to transparent slot 0"
                             );
+                            [
+                                palette_rgb[idx * 3],
+                                palette_rgb[idx * 3 + 1],
+                                palette_rgb[idx * 3 + 2],
+                                255,
+                            ]
+                        };
+
+                        for sy in 0..scale_usize {
+                            for sx in 0..scale_usize {
+                                let gx = usize::from(nx) * scale_usize + sx;
+                                let gy = usize::from(ny) * scale_usize + sy;
+                                let idx = (gy * screen_width + gx) * 4;
+                                let actual = &composite[idx..idx + 4];
+                                assert_eq!(
+                                    actual, &expected_rgba,
+                                    "GIF mismatch at ({gx},{gy}) f={decoded_count} {theme:?}"
+                                );
+                            }
                         }
                     }
                 }
+                decoded_count += 1;
             }
 
             match gif_frame.dispose {
@@ -357,8 +360,6 @@ fn gate2_seamless_loop_and_gif_png_decode_roundtrip_preserve_transparency() {
                 }
                 gif::DisposalMethod::Any | gif::DisposalMethod::Keep => {}
             }
-
-            decoded_count += 1;
         }
 
         assert_eq!(decoded_count, FRAME_COUNT);
@@ -495,6 +496,9 @@ fn gate4_offline_graphql_parser_and_calendar_metrics() {
         longest_gap_days: 5,
         days_since_last_contribution: 0,
         total_stars: 12,
+        pr_count: 0,
+        review_count: 0,
+        issue_count: 0,
         languages: BTreeMap::from([("Rust".to_owned(), 5_000), ("Go".to_owned(), 5_000)]),
     };
     let tied_world_a =
@@ -618,7 +622,7 @@ fn gate5_end_to_end_generate_assets_and_preview_html() {
                 assert!(disk_bytes.starts_with(GIF89A_HEADER));
                 assert!(disk_bytes.len() < GIF_SIZE_BUDGET_BYTES);
             }
-            OutputFormat::Png => {
+            OutputFormat::Png | OutputFormat::Apng => {
                 assert!(disk_bytes.starts_with(PNG_SIGNATURE));
             }
         }

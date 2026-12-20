@@ -6,6 +6,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/thimira20011/git-hearth/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/thimira20011/git-hearth/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/thimira20011/git-hearth?style=flat-square&color=orange)](https://github.com/thimira20011/git-hearth/releases)
+[![Live Playground](https://img.shields.io/badge/Playground-Try_Live_(WASM)-ff7a1a?style=flat-square)](https://thimira20011.github.io/git-hearth/)
 [![Rust 1.85+](https://img.shields.io/badge/Rust-1.85%2B-dea584?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](https://github.com/thimira20011/git-hearth/blob/main/LICENSE)
 
@@ -101,10 +102,10 @@ jobs:
   hearth:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Generate and commit campfire
-        uses: thimira20011/git-hearth@v1.0.0
+        uses: thimira20011/git-hearth@v1
         with:
           username: ${{ github.repository_owner }}
           github_token: ${{ github.token }}
@@ -143,7 +144,7 @@ jobs:
       contents: read
     steps:
       - name: Generate campfire assets
-        uses: thimira20011/git-hearth@v1.0.0
+        uses: thimira20011/git-hearth@v1
         with:
           username: ${{ github.repository_owner }}
           github_token: ${{ github.token }}
@@ -153,7 +154,7 @@ jobs:
           commit: 'false'
 
       - name: Upload rendered assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: hearth-assets
           path: |
@@ -169,10 +170,10 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download rendered assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: hearth-assets
           path: staged-hearth
@@ -217,7 +218,9 @@ jobs:
 | **Contribution Score** (`max(last_year, total / 4)`) | Evolves fire through 5 tiers (`Ember` `<50` → `Camp` `50+` → `Hearth` `300+` → `Blaze` `1000+` → `Eternal` `2500+`) and shelter through 4 tiers (`Bedroll` → `Pup Tent` → `Adventurer Tent` → `Guild Pavilion`). Unlocks cooking tripod & treasure chest at `Hearth`, and open gleaming chest & weapon rack at `Blaze`. |
 | **Commit Streaks** (current & longest) | Boosts flame height & rising embers; unlocks shooting stars (`7d` current / `21d` longest), glowing runestones (Veteran + `3d` streak), soft aurora (`14d` / `30d`), and vivid dual-band aurora (`30d` / `60d`). |
 | **Repository Stars** (owned non-forks) | Unlocks golden star relic glints at `100+` stars and a grand diamond constellation in the night sky at `1,000+` stars. |
+| **Pull Requests & Code Reviews** | Trailing-year PRs (`20+`) unlock a wooden **Quest Noticeboard** with pinned parchment & wax seals; code reviews (`30+`) unlock a carved oak **Scroll Lectern**. |
 | **Account Age** | Progresses veteran monuments: `Newcomer` (`<1y`), `Wayfarer` (`1–2y`, wooden trail signpost & cairn), `Adventurer` (`3–5y`, wrought-iron lantern post), `Veteran` (`6–9y`, carved runestone), and `Elder` (`10+y`, ornate lantern, ancient runestone & elder tree). |
+| **Color Palettes & Weather** | Optional `--palette` presets (`catppuccin-mocha`, `tokyo-night`, `dracula`, `gruvbox`, `nord`) harmonize the scene with popular README themes, and `--weather` adds seamless `clear`, `rain`, `mist`, or `meteor` atmospheres. |
 | **Coding Breaks & Rest** | Tells a peaceful story instead of punishing breaks: mossy mushroom log (`14+d` gap), drifting memory leaves (`30+d` gap), cozy banked smoke (`7+d` since last commit), and seated resting hero (`21+d`). |
 | **Primary & Secondary Languages** | Primary language selects your animated `24×30` hero class, `18×15` companion pet, and default biome (all independently overridable); secondary language dyes your fluttering guild banner trim and scarf accent. |
 | **Calendar & Anniversary Events** | Subtle deterministic accents on your GitHub account anniversary (birthday cake & candle), late October (`Oct 25–31`, glowing jack-o'-lantern), late December (`Dec 20–30`, warm tent fairy lights), and New Year (`Dec 31–Jan 1`, sky starbursts) — toggleable via `--no-events` / `events: 'false'`. |
@@ -251,12 +254,18 @@ jobs:
 
 ## Interactive Browser Playground (WASM)
 
-Try presets, mix hero classes and pets, preview GitHub Dark (`#0d1117`) and Light (`#ffffff`) live, and generate a ready-to-paste workflow directly in your browser using the WebAssembly playground in [`web/`](web/) (deployed via [`.github/workflows/pages.yml`](.github/workflows/pages.yml)):
+**[Launch the Live Playground → https://thimira20011.github.io/git-hearth/](https://thimira20011.github.io/git-hearth/)**
+
+Try presets, drag-and-drop a `stats.json` export, tune "What-If" RPG stats sliders, preview GitHub Dark (`#0d1117`) and Light (`#ffffff`) in a Web Worker, scrub individual animation frames (`1..24`), share custom URLs, download GIF/APNG/PNG, and copy a ready-to-paste workflow directly in your browser.
+
+To run the playground locally from [`web/`](web/):
 
 ```bash
-wasm-pack build crates/git-hearth-wasm --release --target web --out-dir ../../web/pkg
+CARGO_PROFILE_RELEASE_STRIP=false wasm-pack build crates/git-hearth-wasm --release --target web --out-dir ../../web/pkg
 python3 -m http.server -d web 8080
 ```
+
+Want a **zero-commit dynamic URL** instead of a scheduled GitHub Action? See the optional Cloudflare Worker WASM starter template in [`examples/cloudflare-worker/`](examples/cloudflare-worker/README.md).
 
 ---
 
@@ -269,12 +278,15 @@ python3 -m http.server -d web 8080
 | `username` | `${{ github.repository_owner }}` | GitHub username to visualize |
 | `github_token` | `${{ github.token }}` | GitHub token for GraphQL contribution calendar access |
 | `theme` | `both` | Theme to render: `dark`, `light`, or `both` |
-| `format` | `both` | Output format: `gif`, `png`, or `both` |
+| `format` | `both` | Output format: `gif`, `png`, `apng`, `both` (`gif`+`png`), or `all` (`gif`+`png`+`apng`) |
 | `biome` | `auto` | `auto`, `forest-clearing`, `pine-snow`, `autumn-woods`, `arcane-ruins`, or `coastal-cliff` |
 | `season` | `auto` | `auto`, `spring`, `summer`, `autumn`, or `winter` |
 | `hemisphere` | `north` | Hemisphere for automatic season mapping: `north` or `south` |
 | `hero_class` | `auto` | `auto`, `forge-knight`, `arcane-mage`, `shadow-ranger`, `sky-artificer`, `iron-paladin`, `guild-cleric`, or `wandering-bard` |
 | `pet` | `auto` | Override companion pet independently: `auto`, `ferris-crab`, `owl`, `fox`, `gopher`, `wolf`, `falcon`, or `camp-cat` |
+| `palette` | `default` | Optional README color-scheme preset: `default`, `catppuccin-mocha`, `tokyo-night`, `dracula`, `gruvbox`, or `nord` |
+| `weather` | `auto` | Optional weather override: `auto`, `clear`, `rain`, `mist`, or `meteor` |
+| `include_org_repos` | `false` | Blend languages from contributed organization/external repositories via GraphQL (`true`/`false`) |
 | `scale` | `3` | Nearest-neighbor upscale factor (`1..4`; `3` = `840×312`) |
 | `hud` | `false` | Draw subtle `3×5` retro RPG nameplate badge (`true`/`false`) |
 | `hud_text` | `""` | Optional custom `3×5` HUD label (implies `hud: 'true'` when non-empty) |
@@ -295,8 +307,10 @@ python3 -m http.server -d web 8080
 | --- | --- |
 | `dark_gif` | Path to generated dark-theme GIF (if rendered) |
 | `dark_png` | Path to generated dark-theme PNG (if rendered) |
+| `dark_apng` | Path to generated dark-theme lossless APNG (if rendered) |
 | `light_gif` | Path to generated light-theme GIF (if rendered) |
 | `light_png` | Path to generated light-theme PNG (if rendered) |
+| `light_apng` | Path to generated light-theme lossless APNG (if rendered) |
 | `stats_json` | Path to generated stats JSON file (if `stats_json` input was set) |
 | `hero_class` | Resolved RPG hero class slug (e.g., `forge-knight`) |
 | `pet` | Resolved companion pet slug (e.g., `ferris-crab`) |
@@ -366,12 +380,15 @@ git-hearth generate \
 | `--token <TOKEN>` | `env: GITHUB_TOKEN` | GitHub PAT or Actions token for GraphQL API |
 | `--api-url <URL>` | `env: GITHUB_GRAPHQL_URL` | Custom GitHub GraphQL API endpoint (GitHub Enterprise Server) |
 | `--theme <THEME>` | `both` | `dark`, `light`, or `both` |
-| `--format <FMT>` | `both` | `gif`, `png`, or `both` |
+| `--format <FMT>` | `both` | `gif`, `png`, `apng`, `both`, or `all` |
 | `--biome <BIOME>` | `auto` | Override biome or auto-derive from primary language |
 | `--season <SEASON>` | `auto` | Override season or auto-derive from UTC month |
 | `--hemisphere <HEMI>` | `north` | `north` or `south` hemisphere for automatic calendar seasons |
 | `--class <CLASS>` | `auto` | Override hero class (and default companion pet unless `--pet` is set) |
 | `--pet <PET>` | `auto` | Override companion pet independently (`ferris-crab`, `owl`, `fox`, `gopher`, `wolf`, `falcon`, `camp-cat`) |
+| `--palette <PAL>` | `default` | Color-scheme palette preset (`default`, `catppuccin-mocha`, `tokyo-night`, `dracula`, `gruvbox`, `nord`) |
+| `--weather <MODE>` | `auto` | Atmospheric weather override (`auto`, `clear`, `rain`, `mist`, `meteor`) |
+| `--include-org-repos` | `false` | Blend contributed organization/external repo languages in GraphQL |
 | `--mock <PRESET>` | `None` | Offline preset (`rust-veteran`, `python-mage`, `js-ranger`, `go-artificer`, `cpp-paladin`, `java-cleric`, `newcomer`, `dormant-bard`, `eternal-legend`) |
 | `--from-stats-json <PATH>` | `None` | Re-render offline from previously exported `--stats-json` or raw `GitHubStats` JSON |
 | `--date <YYYY-MM-DD>` | today (UTC) | Explicit reference date for deterministic CI/snapshots |

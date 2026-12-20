@@ -14,7 +14,9 @@ Thumbs.db
 /preview/
 /gallery/
 /web/pkg/
+/examples/cloudflare-worker/pkg/
 /hearth-*.gif
 /hearth-*.png
+/hearth-*.apng
 /preview.html
 /stats.json

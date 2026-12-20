@@ -93,6 +93,9 @@ query($login: String!, $from: DateTime!, $to: DateTime!) {
     createdAt
     contributionsCollection(from: $from, to: $to) {
       contributionYears
+      totalPullRequestContributions
+      totalPullRequestReviewContributions
+      totalIssueContributions
       contributionCalendar {
         totalContributions
         weeks {
@@ -127,6 +130,81 @@ query($login: String!, $from: DateTime!, $to: DateTime!) {
   }
 }
 ";
+
+const ORG_REPOS_USER_QUERY: &str = r"
+query($login: String!, $from: DateTime!, $to: DateTime!) {
+  user(login: $login) {
+    login
+    createdAt
+    contributionsCollection(from: $from, to: $to) {
+      contributionYears
+      totalPullRequestContributions
+      totalPullRequestReviewContributions
+      totalIssueContributions
+      contributionCalendar {
+        totalContributions
+        weeks {
+          contributionDays {
+            date
+            contributionCount
+          }
+        }
+      }
+    }
+    repositories(
+      first: 100
+      ownerAffiliations: OWNER
+      isFork: false
+      orderBy: { field: STARGAZERS, direction: DESC }
+    ) {
+      nodes {
+        stargazerCount
+        primaryLanguage {
+          name
+        }
+        languages(first: 5, orderBy: { field: SIZE, direction: DESC }) {
+          edges {
+            size
+            node {
+              name
+            }
+          }
+        }
+      }
+    }
+    repositoriesContributedTo(
+      first: 50
+      contributionTypes: [COMMIT, PULL_REQUEST, REPOSITORY]
+      includeUserRepositories: false
+      orderBy: { field: STARGAZERS, direction: DESC }
+    ) {
+      nodes {
+        stargazerCount
+        primaryLanguage {
+          name
+        }
+        languages(first: 5, orderBy: { field: SIZE, direction: DESC }) {
+          edges {
+            size
+            node {
+              name
+            }
+          }
+        }
+      }
+    }
+  }
+}
+";
+
+/// Options controlling GitHub stats fetching (custom GHES endpoint & contributed org repos).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FetchOptions<'a> {
+    /// Optional custom GitHub GraphQL API endpoint (e.g. GitHub Enterprise Server).
+    pub graphql_endpoint: Option<&'a str>,
+    /// Blend languages from contributed organization/external repositories (`repositoriesContributedTo`).
+    pub include_org_repos: bool,
+}
 
 /// Transport abstraction for GitHub GraphQL queries (enables zero-network unit tests).
 pub trait GraphqlTransport {
@@ -290,16 +368,48 @@ pub fn fetch_user_stats_with_endpoint(
     graphql_endpoint: Option<&str>,
     reference_date: SimpleDate,
 ) -> Result<GitHubStats> {
+    fetch_user_stats_with_options(
+        username,
+        token,
+        FetchOptions {
+            graphql_endpoint,
+            include_org_repos: false,
+        },
+        reference_date,
+    )
+}
+
+/// Fetches GitHub statistics for `username` using explicit [`FetchOptions`] (supporting custom
+/// GraphQL endpoints and optional contributed organization repository language blending).
+///
+/// Falls back to public REST endpoints when `token` is `None`.
+///
+/// # Errors
+///
+/// Returns the same typed [`HearthError`] variants as [`fetch_user_stats`].
+#[cfg(feature = "http")]
+pub fn fetch_user_stats_with_options(
+    username: &str,
+    token: Option<&str>,
+    options: FetchOptions<'_>,
+    reference_date: SimpleDate,
+) -> Result<GitHubStats> {
     let valid_username = validate_username(username)?;
     let trimmed_token = token.map(str::trim).filter(|t| !t.is_empty());
-    let endpoint = graphql_endpoint
+    let endpoint = options
+        .graphql_endpoint
         .map(str::trim)
         .filter(|url| !url.is_empty())
         .unwrap_or(GITHUB_GRAPHQL_ENDPOINT);
 
     if let Some(tok) = trimmed_token {
         let transport = UreqGraphqlTransport::with_endpoint(tok, endpoint);
-        fetch_user_stats_with_transport(&transport, valid_username, reference_date)
+        fetch_user_stats_with_transport_options(
+            &transport,
+            valid_username,
+            reference_date,
+            options.include_org_repos,
+        )
     } else {
         fetch_user_stats_rest(valid_username, reference_date)
     }
@@ -319,6 +429,21 @@ pub fn fetch_user_stats_with_transport(
     username: &str,
     reference_date: SimpleDate,
 ) -> Result<GitHubStats> {
+    fetch_user_stats_with_transport_options(transport, username, reference_date, false)
+}
+
+/// Fetches GitHub statistics using a caller-supplied [`GraphqlTransport`] with optional
+/// contributed organization repository language blending.
+///
+/// # Errors
+///
+/// Returns the same errors as [`fetch_user_stats_with_transport`].
+pub fn fetch_user_stats_with_transport_options(
+    transport: &impl GraphqlTransport,
+    username: &str,
+    reference_date: SimpleDate,
+    include_org_repos: bool,
+) -> Result<GitHubStats> {
     let valid_username = validate_username(username)?;
     let window_start = SimpleDate::from_epoch_days(reference_date.to_epoch_days() - 364);
     let variables = json!({
@@ -327,7 +452,12 @@ pub fn fetch_user_stats_with_transport(
         "to": format!("{reference_date}T23:59:59Z"),
     });
 
-    let body = transport.execute(PRIMARY_USER_QUERY, &variables)?;
+    let query = if include_org_repos {
+        ORG_REPOS_USER_QUERY
+    } else {
+        PRIMARY_USER_QUERY
+    };
+    let body = transport.execute(query, &variables)?;
     let (mut stats, contribution_years) =
         parse_graphql_response_internal(&body, valid_username, reference_date)?;
 
@@ -479,6 +609,9 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
             longest_gap_days: 16,
             days_since_last_contribution: 0,
             total_stars: 420,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages: language_map(&[
                 ("Rust", 68_000),
                 ("C", 14_200),
@@ -497,6 +630,9 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
             longest_gap_days: 11,
             days_since_last_contribution: 0,
             total_stars: 185,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages: language_map(&[
                 ("Python", 74_000),
                 ("Jupyter Notebook", 22_000),
@@ -514,6 +650,9 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
             longest_gap_days: 14,
             days_since_last_contribution: 1,
             total_stars: 130,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages: language_map(&[
                 ("TypeScript", 58_000),
                 ("JavaScript", 31_000),
@@ -532,6 +671,9 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
             longest_gap_days: 9,
             days_since_last_contribution: 0,
             total_stars: 260,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages: language_map(&[("Go", 82_000), ("Shell", 16_500), ("Rust", 11_000)]),
         },
         MockPreset::CppPaladin => GitHubStats {
@@ -545,6 +687,9 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
             longest_gap_days: 19,
             days_since_last_contribution: 0,
             total_stars: 540,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages: language_map(&[
                 ("C++", 91_000),
                 ("C", 34_000),
@@ -563,6 +708,9 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
             longest_gap_days: 10,
             days_since_last_contribution: 0,
             total_stars: 95,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages: language_map(&[("Kotlin", 48_000), ("Java", 41_000), ("SQL", 12_000)]),
         },
         MockPreset::Newcomer => GitHubStats {
@@ -576,6 +724,9 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
             longest_gap_days: 10,
             days_since_last_contribution: 0,
             total_stars: 3,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages: language_map(&[("JavaScript", 6_400), ("HTML", 4_100), ("CSS", 3_200)]),
         },
         MockPreset::DormantBard => GitHubStats {
@@ -589,6 +740,9 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
             longest_gap_days: 42,
             days_since_last_contribution: 28,
             total_stars: 24,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages: language_map(&[("Ruby", 29_000), ("Markdown", 12_000), ("Lua", 8_500)]),
         },
         MockPreset::EternalLegend => GitHubStats {
@@ -602,6 +756,9 @@ pub fn mock_stats(preset: MockPreset, username_override: Option<&str>) -> GitHub
             longest_gap_days: 15,
             days_since_last_contribution: 0,
             total_stars: 2_850,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages: language_map(&[
                 ("Rust", 142_000),
                 ("Python", 56_000),
@@ -812,6 +969,8 @@ struct GraphqlUser {
     contributions_collection: Option<GraphqlContributionsCollection>,
     #[serde(default)]
     repositories: Option<GraphqlRepositories>,
+    #[serde(default)]
+    repositories_contributed_to: Option<GraphqlRepositories>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -819,6 +978,12 @@ struct GraphqlUser {
 struct GraphqlContributionsCollection {
     #[serde(default)]
     contribution_years: Vec<i32>,
+    #[serde(default)]
+    total_pull_request_contributions: u32,
+    #[serde(default)]
+    total_pull_request_review_contributions: u32,
+    #[serde(default)]
+    total_issue_contributions: u32,
     #[serde(default)]
     contribution_calendar: Option<GraphqlContributionCalendar>,
 }
@@ -988,9 +1153,15 @@ fn parse_graphql_response_internal(
     let mut contribution_years = Vec::new();
     let mut calendar_days: Vec<(SimpleDate, u32)> = Vec::new();
     let mut explicit_total: Option<u32> = None;
+    let mut pr_count = 0_u32;
+    let mut review_count = 0_u32;
+    let mut issue_count = 0_u32;
 
     if let Some(collection) = user.contributions_collection {
         contribution_years = collection.contribution_years;
+        pr_count = collection.total_pull_request_contributions;
+        review_count = collection.total_pull_request_review_contributions;
+        issue_count = collection.total_issue_contributions;
         if let Some(calendar) = collection.contribution_calendar {
             explicit_total = calendar.total_contributions;
             for week in calendar.weeks {
@@ -1024,38 +1195,13 @@ fn parse_graphql_response_internal(
     if let Some(repos) = user.repositories {
         for repo in repos.nodes.into_iter().flatten() {
             total_stars = total_stars.saturating_add(repo.stargazer_count);
-
-            let mut added_edge = false;
-            if let Some(lang_conn) = repo.languages {
-                for edge in lang_conn.edges.into_iter().flatten() {
-                    if edge.size == 0 {
-                        continue;
-                    }
-                    if let Some(node) = edge.node {
-                        let lang_name = node.name.trim();
-                        if !lang_name.is_empty() {
-                            let weight = damp_language_bytes(edge.size);
-                            languages
-                                .entry(lang_name.to_owned())
-                                .and_modify(|v| *v = v.saturating_add(weight))
-                                .or_insert(weight);
-                            added_edge = true;
-                        }
-                    }
-                }
-            }
-
-            let fallback_lang = (!added_edge)
-                .then_some(repo.primary_language)
-                .flatten()
-                .map(|lang| lang.name.trim().to_owned())
-                .filter(|name| !name.is_empty());
-            if let Some(lang_name) = fallback_lang {
-                languages
-                    .entry(lang_name)
-                    .and_modify(|v| *v = v.saturating_add(1_000))
-                    .or_insert(1_000);
-            }
+            accumulate_repo_languages(&repo, &mut languages);
+        }
+    }
+    // Blend contributed organization/external repository languages without inflating owned star counts.
+    if let Some(org_repos) = user.repositories_contributed_to {
+        for repo in org_repos.nodes.into_iter().flatten() {
+            accumulate_repo_languages(&repo, &mut languages);
         }
     }
 
@@ -1070,10 +1216,47 @@ fn parse_graphql_response_internal(
         longest_gap_days: metrics.longest_gap_days,
         days_since_last_contribution: metrics.days_since_last_contribution,
         total_stars,
+        pr_count,
+        review_count,
+        issue_count,
         languages,
     };
 
     Ok((stats, contribution_years))
+}
+
+fn accumulate_repo_languages(repo: &GraphqlRepositoryNode, languages: &mut BTreeMap<String, u64>) {
+    let mut added_edge = false;
+    if let Some(lang_conn) = &repo.languages {
+        for edge in lang_conn.edges.iter().flatten() {
+            if edge.size == 0 {
+                continue;
+            }
+            if let Some(node) = &edge.node {
+                let lang_name = node.name.trim();
+                if !lang_name.is_empty() {
+                    let weight = damp_language_bytes(edge.size);
+                    languages
+                        .entry(lang_name.to_owned())
+                        .and_modify(|v| *v = v.saturating_add(weight))
+                        .or_insert(weight);
+                    added_edge = true;
+                }
+            }
+        }
+    }
+
+    let fallback_lang = (!added_edge)
+        .then_some(repo.primary_language.as_ref())
+        .flatten()
+        .map(|lang| lang.name.trim().to_owned())
+        .filter(|name| !name.is_empty());
+    if let Some(lang_name) = fallback_lang {
+        languages
+            .entry(lang_name)
+            .and_modify(|v| *v = v.saturating_add(1_000))
+            .or_insert(1_000);
+    }
 }
 
 fn build_multi_year_totals_query(years: &[i32], reference_date: SimpleDate) -> Option<String> {
@@ -1309,11 +1492,23 @@ pub fn parse_rest_fallback(
 
     let mut daily_counts: BTreeMap<SimpleDate, u32> = BTreeMap::new();
     let mut event_total = 0_u32;
+    let mut rest_pr_count = 0_u32;
+    let mut rest_review_count = 0_u32;
+    let mut rest_issue_count = 0_u32;
 
     let events: Vec<RestEvent> = events_body
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default();
     for event in events {
+        let mut pr_count = 0_u32;
+        let mut review_count = 0_u32;
+        let mut issue_count = 0_u32;
+        match event.event_type.as_str() {
+            "PullRequestEvent" => pr_count = 1,
+            "PullRequestReviewEvent" => review_count = 1,
+            "IssuesEvent" => issue_count = 1,
+            _ => {}
+        }
         let count = match event.event_type.as_str() {
             "PushEvent" => event
                 .payload
@@ -1344,6 +1539,9 @@ pub fn parse_rest_fallback(
             .and_modify(|v| *v = v.saturating_add(count))
             .or_insert(count);
         event_total = event_total.saturating_add(count);
+        rest_pr_count = rest_pr_count.saturating_add(pr_count);
+        rest_review_count = rest_review_count.saturating_add(review_count);
+        rest_issue_count = rest_issue_count.saturating_add(issue_count);
     }
 
     let days_vec: Vec<(SimpleDate, u32)> = daily_counts.into_iter().collect();
@@ -1370,6 +1568,9 @@ pub fn parse_rest_fallback(
         longest_gap_days: metrics.longest_gap_days,
         days_since_last_contribution: metrics.days_since_last_contribution,
         total_stars,
+        pr_count: rest_pr_count,
+        review_count: rest_review_count,
+        issue_count: rest_issue_count,
         languages,
     })
 }
@@ -1869,5 +2070,73 @@ mod tests {
         assert_eq!(stats.current_streak, 0);
         assert_eq!(stats.days_since_last_contribution, REST_EVENTS_WINDOW_DAYS);
         assert_eq!(stats.longest_gap_days, REST_EVENTS_WINDOW_DAYS);
+    }
+
+    #[test]
+    fn graphql_parses_pr_review_counts_and_contributed_org_repo_languages() {
+        let ref_date = d(2026, 6, 15);
+        let payload = r#"{
+            "data": {
+                "user": {
+                    "login": "org-dev",
+                    "createdAt": "2020-01-01T00:00:00Z",
+                    "contributionsCollection": {
+                        "contributionYears": [2026],
+                        "totalPullRequestContributions": 28,
+                        "totalPullRequestReviewContributions": 41,
+                        "totalIssueContributions": 12,
+                        "contributionCalendar": {
+                            "totalContributions": 400,
+                            "weeks": [
+                                {
+                                    "contributionDays": [
+                                        { "date": "2026-06-15", "contributionCount": 5 }
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    "repositories": {
+                        "nodes": [
+                            {
+                                "stargazerCount": 15,
+                                "primaryLanguage": { "name": "Shell" },
+                                "languages": {
+                                    "edges": [
+                                        { "size": 2048, "node": { "name": "Shell" } }
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                    "repositoriesContributedTo": {
+                        "nodes": [
+                            {
+                                "stargazerCount": 50000,
+                                "primaryLanguage": { "name": "Rust" },
+                                "languages": {
+                                    "edges": [
+                                        { "size": 524288, "node": { "name": "Rust" } }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        }"#;
+
+        let stats = parse_graphql_response(payload, "org-dev", ref_date).expect("parses cleanly");
+        assert_eq!(stats.pr_count, 28);
+        assert_eq!(stats.review_count, 41);
+        assert_eq!(stats.issue_count, 12);
+        // Contributed org repo languages blend in without inflating personal star count.
+        assert_eq!(stats.total_stars, 15);
+        assert!(stats.languages.get("Rust").copied().unwrap_or(0) > stats.languages["Shell"]);
+
+        let world = CampWorld::from_stats(&stats, ref_date, WorldOverrides::default());
+        assert_eq!(world.hero_class, HeroClass::ForgeKnight);
+        assert!(world.has_quest_board);
+        assert!(world.has_scroll_lectern);
     }
 }

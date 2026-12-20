@@ -13,7 +13,7 @@ use crate::canvas::{Canvas, LayerTag};
 use crate::model::{
     Biome, CampWorld, FRAME_COUNT, NATIVE_HEIGHT, NATIVE_WIDTH, STATIC_HERO_FRAME, Theme,
 };
-use crate::palette::{ScenePalette, class_palette, language_accent, scene_palette};
+use crate::palette::{ScenePalette, class_palette, language_accent, scene_palette_with_preset};
 use crate::rng::SeededRng;
 
 /// Campfire horizontal center in native `280x104` pixel space.
@@ -58,7 +58,7 @@ impl<'a> FrameCtx<'a> {
         let phase = frame as f32 / FRAME_COUNT as f32;
         Self {
             world,
-            pal: scene_palette(theme, world.season, world.biome),
+            pal: scene_palette_with_preset(theme, world.season, world.biome, world.palette),
             theme,
             frame,
             theta6: TAU * 4.0 * phase,
@@ -123,7 +123,7 @@ pub fn render_frame(world: &CampWorld, theme: Theme, frame_index: usize) -> Canv
 #[must_use]
 pub fn render_animation(world: &CampWorld, theme: Theme) -> Vec<Canvas> {
     let root_rng = SeededRng::from_seed(world.seed);
-    let pal = scene_palette(theme, world.season, world.biome);
+    let pal = scene_palette_with_preset(theme, world.season, world.biome, world.palette);
     let class_pal = class_palette(world.hero_class, theme);
     let secondary_accent = language_accent(world.secondary_language.as_deref(), class_pal.trim);
     let base_ctx = FrameCtx::new(world, theme, 0);
@@ -206,6 +206,9 @@ mod tests {
             longest_gap_days: 18,
             days_since_last_contribution: 0,
             total_stars: 1_250,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages,
         };
         let date = SimpleDate::new(2026, 10, 15).unwrap_or(SimpleDate {
@@ -363,5 +366,62 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn palettes_weather_and_pr_review_trophies_render_distinctly_and_loop_seamlessly() {
+        let base = sample_world(Biome::ForestClearing, Season::Summer, true, true);
+        let base_dark = render_static(&base, Theme::Dark);
+
+        for palette in [
+            crate::model::ColorPalette::CatppuccinMocha,
+            crate::model::ColorPalette::TokyoNight,
+            crate::model::ColorPalette::Dracula,
+            crate::model::ColorPalette::Gruvbox,
+            crate::model::ColorPalette::Nord,
+        ] {
+            let mut themed = base.clone();
+            themed.palette = palette;
+            assert_ne!(
+                render_static(&themed, Theme::Dark),
+                base_dark,
+                "palette {palette} should visibly tint the dark scene"
+            );
+            assert_eq!(
+                render_frame(&themed, Theme::Dark, 0),
+                render_frame(&themed, Theme::Dark, FRAME_COUNT),
+                "palette {palette} must loop seamlessly"
+            );
+        }
+
+        for weather in [
+            crate::model::WeatherOverride::Clear,
+            crate::model::WeatherOverride::Rain,
+            crate::model::WeatherOverride::Mist,
+            crate::model::WeatherOverride::Meteor,
+        ] {
+            let mut w = base.clone();
+            w.weather = weather;
+            let anim = render_animation(&w, Theme::Dark);
+            assert_eq!(
+                anim[0],
+                render_frame(&w, Theme::Dark, FRAME_COUNT),
+                "weather {weather} must loop seamlessly"
+            );
+            assert_eq!(
+                anim[7],
+                render_frame(&w, Theme::Dark, 7),
+                "cached render_animation must match render_frame for weather {weather}"
+            );
+        }
+
+        let mut trophies = base;
+        trophies.has_quest_board = true;
+        trophies.has_scroll_lectern = true;
+        assert_ne!(
+            render_static(&trophies, Theme::Dark),
+            base_dark,
+            "PR quest board and review scroll lectern must render visible camp props"
+        );
     }
 }

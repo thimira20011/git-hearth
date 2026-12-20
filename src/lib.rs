@@ -24,8 +24,9 @@ pub mod sprites;
 pub use error::{HearthError, OutputFormat, Result};
 #[doc(inline)]
 pub use model::{
-    AuroraLevel, Biome, CampTier, CampWorld, FireTier, GitHubStats, Hemisphere, HeroClass,
-    MockPreset, PetKind, Season, SimpleDate, SpecialEvent, Theme, VeteranTier, WorldOverrides,
+    AuroraLevel, Biome, CampTier, CampWorld, ColorPalette, FireTier, GitHubStats, Hemisphere,
+    HeroClass, MockPreset, PetKind, Season, SimpleDate, SpecialEvent, Theme, VeteranTier,
+    WeatherOverride, WorldOverrides,
 };
 
 /// Theme selection mode for high-level batch generation.
@@ -58,21 +59,31 @@ pub enum FormatSelection {
     Gif,
     /// Render only static `PNG` hero frames.
     Png,
+    /// Render only lossless animated `APNG` outputs.
+    Apng,
     /// Render both animated `GIF89a` and static `PNG` outputs.
     Both,
+    /// Render animated `GIF89a`, static `PNG`, and lossless animated `APNG` outputs.
+    All,
 }
 
 impl FormatSelection {
     /// Returns `true` if animated `GIF89a` output is requested.
     #[must_use]
     pub const fn includes_gif(self) -> bool {
-        matches!(self, Self::Gif | Self::Both)
+        matches!(self, Self::Gif | Self::Both | Self::All)
     }
 
     /// Returns `true` if static `PNG` output is requested.
     #[must_use]
     pub const fn includes_png(self) -> bool {
-        matches!(self, Self::Png | Self::Both)
+        matches!(self, Self::Png | Self::Both | Self::All)
+    }
+
+    /// Returns `true` if lossless animated `APNG` output is requested.
+    #[must_use]
+    pub const fn includes_apng(self) -> bool {
+        matches!(self, Self::Apng | Self::All)
     }
 }
 
@@ -143,18 +154,68 @@ pub fn generate_assets(request: &GenerateRequest) -> Result<GenerateReport> {
     let world = CampWorld::from_stats(&request.stats, request.reference_date, request.overrides)
         .with_hud_text(request.hud_text.clone());
     let themes = request.themes.themes();
-    let format_count =
-        usize::from(request.formats.includes_gif()) + usize::from(request.formats.includes_png());
+    let format_count = usize::from(request.formats.includes_gif())
+        + usize::from(request.formats.includes_png())
+        + usize::from(request.formats.includes_apng());
     let mut artifacts = Vec::with_capacity(themes.len() * format_count);
 
-    for &theme in themes {
-        let theme_slug = match theme {
-            Theme::Dark => "dark",
-            Theme::Light => "light",
-        };
+    #[cfg(not(target_arch = "wasm32"))]
+    let theme_results: Vec<Result<Vec<GeneratedArtifact>>> = if themes.len() > 1 {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = themes
+                .iter()
+                .map(|&theme| {
+                    let world_ref = &world;
+                    scope.spawn(move || render_theme_artifacts(world_ref, request, theme))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle.join().unwrap_or_else(|_| {
+                        Err(HearthError::Encode {
+                            format: OutputFormat::Gif,
+                            message: String::from("theme rendering worker thread panicked"),
+                        })
+                    })
+                })
+                .collect()
+        })
+    } else {
+        themes
+            .iter()
+            .map(|&theme| render_theme_artifacts(&world, request, theme))
+            .collect()
+    };
 
+    #[cfg(target_arch = "wasm32")]
+    let theme_results: Vec<Result<Vec<GeneratedArtifact>>> = themes
+        .iter()
+        .map(|&theme| render_theme_artifacts(&world, request, theme))
+        .collect();
+
+    for result in theme_results {
+        artifacts.extend(result?);
+    }
+
+    Ok(GenerateReport { world, artifacts })
+}
+
+fn render_theme_artifacts(
+    world: &CampWorld,
+    request: &GenerateRequest,
+    theme: Theme,
+) -> Result<Vec<GeneratedArtifact>> {
+    let theme_slug = match theme {
+        Theme::Dark => "dark",
+        Theme::Light => "light",
+    };
+    let mut artifacts = Vec::with_capacity(3);
+    let need_animation = request.formats.includes_gif() || request.formats.includes_apng();
+
+    if need_animation {
+        let frames = scene::render_animation(world, theme);
         if request.formats.includes_gif() {
-            let frames = scene::render_animation(&world, theme);
             let gif_path = request
                 .output_dir
                 .join(format!("{}-{theme_slug}.gif", request.prefix));
@@ -166,31 +227,18 @@ pub fn generate_assets(request: &GenerateRequest) -> Result<GenerateReport> {
                 path: gif_path,
                 bytes: gif_bytes,
             });
-
-            if request.formats.includes_png() {
-                let hero_frame = frames.get(model::STATIC_HERO_FRAME);
-                let png_path = request
-                    .output_dir
-                    .join(format!("{}-{theme_slug}.png", request.prefix));
-                let png_bytes = if let Some(canvas) = hero_frame {
-                    encode::write_png_file(canvas, request.scale, &png_path)?
-                } else {
-                    let canvas = scene::render_static(&world, theme);
-                    encode::write_png_file(&canvas, request.scale, &png_path)?
-                };
-                artifacts.push(GeneratedArtifact {
-                    theme,
-                    format: OutputFormat::Png,
-                    path: png_path,
-                    bytes: png_bytes,
-                });
-            }
-        } else if request.formats.includes_png() {
-            let canvas = scene::render_static(&world, theme);
+        }
+        if request.formats.includes_png() {
+            let hero_frame = frames.get(model::STATIC_HERO_FRAME);
             let png_path = request
                 .output_dir
                 .join(format!("{}-{theme_slug}.png", request.prefix));
-            let png_bytes = encode::write_png_file(&canvas, request.scale, &png_path)?;
+            let png_bytes = if let Some(canvas) = hero_frame {
+                encode::write_png_file(canvas, request.scale, &png_path)?
+            } else {
+                let canvas = scene::render_static(world, theme);
+                encode::write_png_file(&canvas, request.scale, &png_path)?
+            };
             artifacts.push(GeneratedArtifact {
                 theme,
                 format: OutputFormat::Png,
@@ -198,9 +246,34 @@ pub fn generate_assets(request: &GenerateRequest) -> Result<GenerateReport> {
                 bytes: png_bytes,
             });
         }
+        if request.formats.includes_apng() {
+            let apng_path = request
+                .output_dir
+                .join(format!("{}-{theme_slug}.apng", request.prefix));
+            let apng_bytes =
+                encode::write_apng_file(&frames, request.scale, model::FRAME_DELAY_CS, &apng_path)?;
+            artifacts.push(GeneratedArtifact {
+                theme,
+                format: OutputFormat::Apng,
+                path: apng_path,
+                bytes: apng_bytes,
+            });
+        }
+    } else if request.formats.includes_png() {
+        let canvas = scene::render_static(world, theme);
+        let png_path = request
+            .output_dir
+            .join(format!("{}-{theme_slug}.png", request.prefix));
+        let png_bytes = encode::write_png_file(&canvas, request.scale, &png_path)?;
+        artifacts.push(GeneratedArtifact {
+            theme,
+            format: OutputFormat::Png,
+            path: png_path,
+            bytes: png_bytes,
+        });
     }
 
-    Ok(GenerateReport { world, artifacts })
+    Ok(artifacts)
 }
 
 /// Writes a standalone, zero-JavaScript `preview.html` showcasing the panoramic `280x104`
@@ -464,6 +537,7 @@ fn write_theme_panel(
         let format_label = match artifact.format {
             OutputFormat::Gif => "GIF89a",
             OutputFormat::Png => "PNG",
+            OutputFormat::Apng => "APNG",
         };
         let size_label = format_byte_size(artifact.bytes);
 
@@ -544,10 +618,19 @@ mod tests {
 
         assert!(FormatSelection::Gif.includes_gif());
         assert!(!FormatSelection::Gif.includes_png());
+        assert!(!FormatSelection::Gif.includes_apng());
         assert!(!FormatSelection::Png.includes_gif());
         assert!(FormatSelection::Png.includes_png());
+        assert!(!FormatSelection::Png.includes_apng());
+        assert!(!FormatSelection::Apng.includes_gif());
+        assert!(!FormatSelection::Apng.includes_png());
+        assert!(FormatSelection::Apng.includes_apng());
         assert!(FormatSelection::Both.includes_gif());
         assert!(FormatSelection::Both.includes_png());
+        assert!(!FormatSelection::Both.includes_apng());
+        assert!(FormatSelection::All.includes_gif());
+        assert!(FormatSelection::All.includes_png());
+        assert!(FormatSelection::All.includes_apng());
     }
 
     #[test]

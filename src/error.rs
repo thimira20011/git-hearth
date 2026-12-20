@@ -11,6 +11,8 @@ pub enum OutputFormat {
     Gif,
     /// Static PNG output.
     Png,
+    /// Animated PNG (`APNG`) output.
+    Apng,
 }
 
 impl OutputFormat {
@@ -20,6 +22,7 @@ impl OutputFormat {
         match self {
             Self::Gif => "gif",
             Self::Png => "png",
+            Self::Apng => "apng",
         }
     }
 }
@@ -158,7 +161,9 @@ mod tests {
     fn output_format_display_and_as_str() {
         assert_eq!(OutputFormat::Gif.as_str(), "gif");
         assert_eq!(OutputFormat::Png.as_str(), "png");
+        assert_eq!(OutputFormat::Apng.as_str(), "apng");
         assert_eq!(OutputFormat::Gif.to_string(), "gif");
         assert_eq!(OutputFormat::Png.to_string(), "png");
+        assert_eq!(OutputFormat::Apng.to_string(), "apng");
     }
 }

@@ -3,7 +3,9 @@
 use std::f32::consts::TAU;
 
 use crate::canvas::{Canvas, LayerTag};
-use crate::model::{Biome, FRAME_COUNT, FireTier, NATIVE_HEIGHT, NATIVE_WIDTH, Season, Theme};
+use crate::model::{
+    Biome, FRAME_COUNT, FireTier, NATIVE_HEIGHT, NATIVE_WIDTH, Season, Theme, WeatherOverride,
+};
 use crate::palette::{Rgba8, bayer_dither};
 use crate::rng::SeededRng;
 
@@ -159,6 +161,19 @@ fn draw_weather_particles(canvas: &mut Canvas, ctx: &FrameCtx<'_>, rng: &mut See
     let w = i32::from(NATIVE_WIDTH);
     let h = i32::from(NATIVE_HEIGHT);
 
+    match ctx.world.weather {
+        WeatherOverride::Clear => return,
+        WeatherOverride::Rain => {
+            draw_rain_weather(canvas, ctx, rng, w, h);
+            return;
+        }
+        WeatherOverride::Mist => {
+            draw_mist_weather(canvas, ctx, w);
+            return;
+        }
+        WeatherOverride::Auto | WeatherOverride::Meteor => {}
+    }
+
     // 1. Snowfall (Winter season or PineSnow biome) — exact seamless 24-frame vertical tile wrap
     if ctx.world.season == Season::Winter || ctx.world.biome == Biome::PineSnow {
         let snow_col = Rgba8::rgb(236, 246, 255);
@@ -242,6 +257,86 @@ fn draw_weather_particles(canvas: &mut Canvas, ctx: &FrameCtx<'_>, rng: &mut See
                 ctx.pal.aurora_b
             };
             canvas.blend(px, py, col, 175);
+        }
+    }
+}
+
+fn draw_rain_weather(canvas: &mut Canvas, ctx: &FrameCtx<'_>, rng: &mut SeededRng, w: i32, h: i32) {
+    let rain_col = match ctx.theme {
+        Theme::Dark => ctx.pal.water_glint.lerp(Rgba8::rgb(175, 212, 245), 140),
+        Theme::Light => ctx.pal.water_light.lerp(Rgba8::rgb(120, 155, 190), 120),
+    };
+    let splash_col = match ctx.theme {
+        Theme::Dark => Rgba8::rgb(205, 232, 255),
+        Theme::Light => Rgba8::rgb(240, 248, 255),
+    };
+
+    // Seamless 12-frame rainfall streaks (period 12 divides FRAME_COUNT = 24 twice)
+    let tile_h = 48_i32;
+    let step_y = ((ctx.frame % 12) * tile_h as usize / 12) as i32;
+    for _ in 0..34_usize {
+        let base_x = rng.gen_range_i32(0, w - 1);
+        let base_y = rng.gen_range_i32(0, tile_h - 1);
+        let streak_len = 3_i32;
+        for rep in 0..3_i32 {
+            let head_y = ((base_y + step_y) % tile_h) + rep * tile_h;
+            if head_y >= h {
+                continue;
+            }
+            let head_x = (base_x - step_y / 3).rem_euclid(w);
+            for s in 0..streak_len {
+                let px = (head_x + s / 2).rem_euclid(w);
+                let py = head_y - s;
+                if py >= 0 && py < h {
+                    canvas.blend(px, py, rain_col, (185 - s * 40).max(55) as u8);
+                }
+            }
+        }
+    }
+
+    // Subtle puddle splash rings on the clearing ground (period 8 divides 24)
+    for idx in 0..10_usize {
+        let sx = rng.gen_range_i32(18, w - 19);
+        let sy = rng.gen_range_i32(82, h - 6);
+        let phase = (ctx.frame + idx * 3) % 8;
+        if phase == 0 {
+            canvas.blend(sx, sy, splash_col, 190);
+        } else if phase == 1 {
+            canvas.blend(sx - 1, sy, splash_col, 145);
+            canvas.blend(sx + 1, sy, splash_col, 145);
+            canvas.blend(sx, sy - 1, splash_col, 120);
+        } else if phase == 2 {
+            canvas.blend(sx - 2, sy, splash_col, 95);
+            canvas.blend(sx + 2, sy, splash_col, 95);
+        }
+    }
+}
+
+fn draw_mist_weather(canvas: &mut Canvas, ctx: &FrameCtx<'_>, w: i32) {
+    let mist_col = match ctx.theme {
+        Theme::Dark => ctx.pal.smoke_tint.lerp(Rgba8::rgb(172, 194, 218), 115),
+        Theme::Light => Rgba8::rgb(245, 247, 250),
+    };
+    let alpha = match ctx.theme {
+        Theme::Dark => 86_u8,
+        Theme::Light => 122_u8,
+    };
+
+    // Two smoothly drifting Bayer-dithered low mist ribbons over horizon & clearing (exact 24-frame period)
+    for py in 62..94_i32 {
+        let v_center = (py as f32 - 78.0).abs() / 16.0;
+        let v_env = (1.0 - v_center).clamp(0.0, 1.0);
+        if v_env <= 0.05 {
+            continue;
+        }
+        for px in 0..w {
+            let xf = px as f32;
+            let wave_a = (xf * 0.045 - ctx.theta24).sin();
+            let wave_b = (xf * 0.028 + ctx.theta24 + py as f32 * 0.22).cos();
+            let density = v_env * (0.34 + 0.28 * wave_a + 0.16 * wave_b);
+            if density > 0.18 && bayer_dither(px as usize, py as usize, density * 0.72) {
+                canvas.blend(px, py, mist_col, alpha);
+            }
         }
     }
 }

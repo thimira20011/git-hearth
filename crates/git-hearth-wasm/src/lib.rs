@@ -5,13 +5,13 @@
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
-use git_hearth::encode::{encode_gif, encode_png};
+use git_hearth::encode::{encode_apng, encode_gif, encode_png};
 use git_hearth::github::{mock_stats, parse_rest_fallback};
 use git_hearth::model::{
-    Biome, CampWorld, DEFAULT_SCALE, FRAME_DELAY_CS, GitHubStats, Hemisphere, HeroClass,
-    MockPreset, PetKind, Season, SimpleDate, Theme, WorldOverrides,
+    Biome, CampWorld, ColorPalette, DEFAULT_SCALE, FRAME_DELAY_CS, GitHubStats, Hemisphere,
+    HeroClass, MockPreset, PetKind, Season, SimpleDate, Theme, WeatherOverride, WorldOverrides,
 };
-use git_hearth::scene::{render_animation, render_static};
+use git_hearth::scene::{render_animation, render_frame, render_static};
 
 #[derive(Debug, Serialize)]
 struct PresetSummary {
@@ -40,6 +40,10 @@ struct PlaygroundRequest {
     hero_class: Option<HeroClass>,
     #[serde(default)]
     pet: Option<PetKind>,
+    #[serde(default)]
+    palette: ColorPalette,
+    #[serde(default)]
+    weather: WeatherOverride,
     #[serde(default = "default_true")]
     framed: bool,
     #[serde(default)]
@@ -101,6 +105,8 @@ fn parse_world_and_request(request_json: &str) -> Result<(CampWorld, PlaygroundR
         hemisphere: req.hemisphere,
         hero_class: req.hero_class,
         pet: req.pet,
+        palette: req.palette,
+        weather: req.weather,
         framed: req.framed,
         show_hud: req.show_hud,
         enable_events: req.enable_events,
@@ -128,6 +134,32 @@ fn render_png_inner(request_json: &str) -> Result<Vec<u8>, String> {
     encode_png(&frame, req.scale, &mut bytes)
         .map_err(|err| format!("png encoding failed: {err}"))?;
     Ok(bytes)
+}
+
+fn render_apng_inner(request_json: &str) -> Result<Vec<u8>, String> {
+    let (world, req) = parse_world_and_request(request_json)?;
+    let frames = render_animation(&world, req.theme);
+    let mut bytes = Vec::new();
+    encode_apng(&frames, req.scale, FRAME_DELAY_CS, &mut bytes)
+        .map_err(|err| format!("apng encoding failed: {err}"))?;
+    Ok(bytes)
+}
+
+fn render_frame_png_inner(request_json: &str, frame_index: usize) -> Result<Vec<u8>, String> {
+    let (world, req) = parse_world_and_request(request_json)?;
+    let frame = render_frame(&world, req.theme, frame_index);
+    let mut bytes = Vec::new();
+    encode_png(&frame, req.scale, &mut bytes)
+        .map_err(|err| format!("png frame encoding failed: {err}"))?;
+    Ok(bytes)
+}
+
+fn get_preset_stats_inner(preset_slug: &str) -> Result<String, String> {
+    let preset: MockPreset = preset_slug
+        .parse()
+        .map_err(|err| format!("invalid preset '{preset_slug}': {err}"))?;
+    let stats = mock_stats(preset, None);
+    serde_json::to_string(&stats).map_err(|err| format!("stats serialization failed: {err}"))
 }
 
 fn resolve_world_inner(request_json: &str) -> Result<String, String> {
@@ -210,6 +242,36 @@ pub fn render_png_bytes(request_json: &str) -> Result<Vec<u8>, JsValue> {
     render_png_inner(request_json).map_err(|err| JsValue::from_str(&err))
 }
 
+/// Renders an infinitely looping lossless Animated PNG (`APNG`) and returns the raw bytes.
+///
+/// # Errors
+///
+/// Returns a JS error string if the request is invalid or encoding fails.
+#[wasm_bindgen]
+pub fn render_apng_bytes(request_json: &str) -> Result<Vec<u8>, JsValue> {
+    render_apng_inner(request_json).map_err(|err| JsValue::from_str(&err))
+}
+
+/// Renders a single animation frame (`0..24`) as a lossless `PNG` for the playground frame scrubber.
+///
+/// # Errors
+///
+/// Returns a JS error string if the request is invalid or encoding fails.
+#[wasm_bindgen]
+pub fn render_frame_png_bytes(request_json: &str, frame_index: usize) -> Result<Vec<u8>, JsValue> {
+    render_frame_png_inner(request_json, frame_index).map_err(|err| JsValue::from_str(&err))
+}
+
+/// Returns the raw [`GitHubStats`] JSON for a built-in mock preset (for initializing sandbox sliders).
+///
+/// # Errors
+///
+/// Returns a JS error string if `preset_slug` is unknown.
+#[wasm_bindgen]
+pub fn get_preset_stats_json(preset_slug: &str) -> Result<String, JsValue> {
+    get_preset_stats_inner(preset_slug).map_err(|err| JsValue::from_str(&err))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +297,15 @@ mod tests {
 
         let png = render_png_inner(req).expect("png renders");
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let apng = render_apng_inner(req).expect("apng renders");
+        assert!(apng.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let scrubbed = render_frame_png_inner(req, 12).expect("frame png renders");
+        assert!(scrubbed.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let stats_json = get_preset_stats_inner("rust-veteran").expect("preset stats json");
+        assert!(stats_json.contains("\"username\":\"ferris-forge\""));
 
         let presets = list_presets_json();
         assert!(presets.contains("rust-veteran"));

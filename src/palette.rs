@@ -1,6 +1,6 @@
 //! Hue-shifted 16-bit color palettes, RGBA pixel operations, and Bayer 4x4 dithering.
 
-use crate::model::{Biome, HeroClass, PetKind, Season, Theme};
+use crate::model::{Biome, ColorPalette, HeroClass, PetKind, Season, Theme};
 
 /// Compact 32-bit RGBA pixel value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -264,6 +264,164 @@ pub struct PetPalette {
     pub accent: Rgba8,
     /// Expressive pet eye pixel color.
     pub eye: Rgba8,
+}
+
+/// Resolves the [`ScenePalette`] for `(theme, season, biome)` harmonized with an optional
+/// README [`ColorPalette`] preset.
+///
+/// [`ColorPalette::Default`] returns [`scene_palette`] bit-for-bit unchanged.
+#[must_use]
+pub fn scene_palette_with_preset(
+    theme: Theme,
+    season: Season,
+    biome: Biome,
+    preset: ColorPalette,
+) -> ScenePalette {
+    let mut palette = scene_palette(theme, season, biome);
+    if matches!(preset, ColorPalette::Default) {
+        return palette;
+    }
+
+    match (preset, theme) {
+        (ColorPalette::Default, _) => {}
+        (ColorPalette::CatppuccinMocha, Theme::Dark) => {
+            palette.sky = [
+                palette.sky[0].lerp(Rgba8::from_hex(0x11_11_1B), 175),
+                palette.sky[1].lerp(Rgba8::from_hex(0x18_18_25), 165),
+                palette.sky[2].lerp(Rgba8::from_hex(0x1E_1E_2E), 155),
+                palette.sky[3].lerp(Rgba8::from_hex(0x31_32_44), 145),
+            ];
+            palette.mountain_far = palette.mountain_far.lerp(Rgba8::from_hex(0x28_28_3D), 135);
+            palette.mountain_near = palette.mountain_near.lerp(Rgba8::from_hex(0x36_37_4F), 130);
+            palette.aurora_a = Rgba8::from_hex(0x94_E2_D5);
+            palette.aurora_b = Rgba8::from_hex(0xCB_A6_F7);
+            palette.rune_glow = Rgba8::from_hex(0xB4_BE_FE);
+            palette.smoke_tint = Rgba8::from_hex(0x45_47_5A);
+            palette.frame_outer = Rgba8::from_hex(0x31_32_44);
+            palette.frame_highlight = Rgba8::from_hex(0x58_5B_70);
+        }
+        (ColorPalette::CatppuccinMocha, Theme::Light) => {
+            palette.sky = [
+                palette.sky[0].lerp(Rgba8::from_hex(0x89_B4_FA), 115),
+                palette.sky[1].lerp(Rgba8::from_hex(0xB4_BE_FE), 110),
+                palette.sky[2].lerp(Rgba8::from_hex(0xF5_E0_DC), 120),
+                palette.sky[3].lerp(Rgba8::from_hex(0xEF_F1_F5), 125),
+            ];
+            palette.frame_outer = Rgba8::from_hex(0xAC_B0_BE);
+            palette.frame_highlight = Rgba8::from_hex(0xEF_F1_F5);
+            palette.rune_glow = Rgba8::from_hex(0x88_39_EF);
+        }
+        (ColorPalette::TokyoNight, Theme::Dark) => {
+            palette.sky = [
+                palette.sky[0].lerp(Rgba8::from_hex(0x16_16_1E), 185),
+                palette.sky[1].lerp(Rgba8::from_hex(0x1A_1B_26), 175),
+                palette.sky[2].lerp(Rgba8::from_hex(0x24_28_3B), 165),
+                palette.sky[3].lerp(Rgba8::from_hex(0x34_3B_58), 150),
+            ];
+            palette.mountain_far = palette.mountain_far.lerp(Rgba8::from_hex(0x24_28_3B), 145);
+            palette.mountain_near = palette.mountain_near.lerp(Rgba8::from_hex(0x2F_35_4D), 140);
+            palette.aurora_a = Rgba8::from_hex(0x7D_CF_FF);
+            palette.aurora_b = Rgba8::from_hex(0xBB_9A_F7);
+            palette.rune_glow = Rgba8::from_hex(0x7A_A2_F7);
+            palette.smoke_tint = Rgba8::from_hex(0x41_48_68);
+            palette.frame_outer = Rgba8::from_hex(0x24_28_3B);
+            palette.frame_highlight = Rgba8::from_hex(0x56_5F_89);
+        }
+        (ColorPalette::TokyoNight, Theme::Light) => {
+            palette.sky = [
+                palette.sky[0].lerp(Rgba8::from_hex(0x37_60_BF), 105),
+                palette.sky[1].lerp(Rgba8::from_hex(0x7A_A2_F7), 105),
+                palette.sky[2].lerp(Rgba8::from_hex(0xD5_D6_DB), 115),
+                palette.sky[3].lerp(Rgba8::from_hex(0xE1_E2_E7), 120),
+            ];
+            palette.frame_outer = Rgba8::from_hex(0x96_99_A3);
+            palette.frame_highlight = Rgba8::from_hex(0xE1_E2_E7);
+            palette.rune_glow = Rgba8::from_hex(0x2E_7D_E9);
+        }
+        (ColorPalette::Dracula, Theme::Dark) => {
+            palette.sky = [
+                palette.sky[0].lerp(Rgba8::from_hex(0x1E_1F_29), 185),
+                palette.sky[1].lerp(Rgba8::from_hex(0x28_2A_36), 175),
+                palette.sky[2].lerp(Rgba8::from_hex(0x34_37_46), 165),
+                palette.sky[3].lerp(Rgba8::from_hex(0x44_47_5A), 150),
+            ];
+            palette.mountain_far = palette.mountain_far.lerp(Rgba8::from_hex(0x31_33_45), 145);
+            palette.mountain_near = palette.mountain_near.lerp(Rgba8::from_hex(0x3E_41_56), 140);
+            palette.aurora_a = Rgba8::from_hex(0x8B_E9_FD);
+            palette.aurora_b = Rgba8::from_hex(0xFF_79_C6);
+            palette.rune_glow = Rgba8::from_hex(0xBD_93_F9);
+            palette.smoke_tint = Rgba8::from_hex(0x62_72_A4);
+            palette.frame_outer = Rgba8::from_hex(0x44_47_5A);
+            palette.frame_highlight = Rgba8::from_hex(0x62_72_A4);
+        }
+        (ColorPalette::Dracula, Theme::Light) => {
+            palette.sky = [
+                palette.sky[0].lerp(Rgba8::from_hex(0x62_72_A4), 105),
+                palette.sky[1].lerp(Rgba8::from_hex(0xBD_93_F9), 95),
+                palette.sky[2].lerp(Rgba8::from_hex(0xF8_DC_EC), 115),
+                palette.sky[3].lerp(Rgba8::from_hex(0xF8_F8_F2), 120),
+            ];
+            palette.frame_outer = Rgba8::from_hex(0x9A_9F_B8);
+            palette.frame_highlight = Rgba8::from_hex(0xF8_F8_F2);
+            palette.rune_glow = Rgba8::from_hex(0x95_80_FF);
+        }
+        (ColorPalette::Gruvbox, Theme::Dark) => {
+            palette.sky = [
+                palette.sky[0].lerp(Rgba8::from_hex(0x1D_20_21), 185),
+                palette.sky[1].lerp(Rgba8::from_hex(0x28_28_28), 175),
+                palette.sky[2].lerp(Rgba8::from_hex(0x3C_38_36), 165),
+                palette.sky[3].lerp(Rgba8::from_hex(0x50_49_45), 145),
+            ];
+            palette.mountain_far = palette.mountain_far.lerp(Rgba8::from_hex(0x32_30_2F), 145);
+            palette.mountain_near = palette.mountain_near.lerp(Rgba8::from_hex(0x45_40_3D), 140);
+            palette.aurora_a = Rgba8::from_hex(0x8E_C0_7C);
+            palette.aurora_b = Rgba8::from_hex(0xFA_BD_2F);
+            palette.rune_glow = Rgba8::from_hex(0x83_A5_98);
+            palette.smoke_tint = Rgba8::from_hex(0x66_5C_54);
+            palette.frame_outer = Rgba8::from_hex(0x3C_38_36);
+            palette.frame_highlight = Rgba8::from_hex(0x007C_6F64);
+        }
+        (ColorPalette::Gruvbox, Theme::Light) => {
+            palette.sky = [
+                palette.sky[0].lerp(Rgba8::from_hex(0x83_A5_98), 115),
+                palette.sky[1].lerp(Rgba8::from_hex(0xD5_C4_A1), 115),
+                palette.sky[2].lerp(Rgba8::from_hex(0xEB_DB_B2), 125),
+                palette.sky[3].lerp(Rgba8::from_hex(0xFB_F1_C7), 130),
+            ];
+            palette.frame_outer = Rgba8::from_hex(0xA8_99_84);
+            palette.frame_highlight = Rgba8::from_hex(0xFB_F1_C7);
+            palette.rune_glow = Rgba8::from_hex(0x42_7B_58);
+        }
+        (ColorPalette::Nord, Theme::Dark) => {
+            palette.sky = [
+                palette.sky[0].lerp(Rgba8::from_hex(0x24_29_33), 185),
+                palette.sky[1].lerp(Rgba8::from_hex(0x2E_34_40), 175),
+                palette.sky[2].lerp(Rgba8::from_hex(0x3B_42_52), 165),
+                palette.sky[3].lerp(Rgba8::from_hex(0x4C_56_6A), 145),
+            ];
+            palette.mountain_far = palette.mountain_far.lerp(Rgba8::from_hex(0x3B_42_52), 145);
+            palette.mountain_near = palette.mountain_near.lerp(Rgba8::from_hex(0x43_4C_5E), 140);
+            palette.aurora_a = Rgba8::from_hex(0x88_C0_D0);
+            palette.aurora_b = Rgba8::from_hex(0xB4_8E_AD);
+            palette.rune_glow = Rgba8::from_hex(0x8F_BC_BB);
+            palette.smoke_tint = Rgba8::from_hex(0x4C_56_6A);
+            palette.frame_outer = Rgba8::from_hex(0x3B_42_52);
+            palette.frame_highlight = Rgba8::from_hex(0x61_6E_88);
+        }
+        (ColorPalette::Nord, Theme::Light) => {
+            palette.sky = [
+                palette.sky[0].lerp(Rgba8::from_hex(0x5E_81_AC), 115),
+                palette.sky[1].lerp(Rgba8::from_hex(0x81_A1_C1), 115),
+                palette.sky[2].lerp(Rgba8::from_hex(0xD8_DE_E9), 125),
+                palette.sky[3].lerp(Rgba8::from_hex(0xEC_EF_F4), 130),
+            ];
+            palette.frame_outer = Rgba8::from_hex(0xA3_AE_C2);
+            palette.frame_highlight = Rgba8::from_hex(0xEC_EF_F4);
+            palette.rune_glow = Rgba8::from_hex(0x5E_81_AC);
+        }
+    }
+
+    palette
 }
 
 /// Resolves the exact hue-shifted palette for `(theme, season, biome)`.

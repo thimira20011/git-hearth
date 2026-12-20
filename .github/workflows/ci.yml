@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -44,12 +44,32 @@ jobs:
           cargo check --lib --no-default-features --target wasm32-unknown-unknown
           cargo check -p git-hearth-wasm --target wasm32-unknown-unknown
 
+  msrv:
+    name: MSRV Check (Rust 1.85)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust 1.85 toolchain
+        uses: dtolnay/rust-toolchain@1.85
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv-1.85
+
+      - name: Verify MSRV compilation
+        run: |
+          cargo check --all-targets
+          cargo check --lib --no-default-features
+
   shellcheck:
     name: Lint action.yml Shell Scripts
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Extract and lint composite bash steps
         shell: bash
@@ -95,7 +115,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -114,7 +134,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -131,7 +151,10 @@ jobs:
             --mock rust-veteran \
             --date 2026-06-15 \
             --pet camp-cat \
+            --palette tokyo-night \
+            --weather rain \
             --hemisphere south \
+            --format all \
             --hud \
             --preview-html \
             --stats-json target/ci-smoke/stats.json \
@@ -153,8 +176,10 @@ jobs:
           for file in \
             target/ci-smoke/hearth-dark.gif \
             target/ci-smoke/hearth-dark.png \
+            target/ci-smoke/hearth-dark.apng \
             target/ci-smoke/hearth-light.gif \
             target/ci-smoke/hearth-light.png \
+            target/ci-smoke/hearth-light.apng \
             target/ci-smoke/reloaded-dark.png \
             target/ci-smoke/preview.html \
             target/ci-smoke/stats.json \
@@ -174,7 +199,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run local composite action in offline mock mode
         id: hearth
@@ -183,8 +208,10 @@ jobs:
           username: ci-tester
           mock: rust-veteran
           theme: both
-          format: both
+          format: all
           pet: camp-cat
+          palette: catppuccin-mocha
+          weather: mist
           hemisphere: south
           hud: 'true'
           stats_json: target/action-smoke/stats.json
@@ -196,6 +223,7 @@ jobs:
         shell: bash
         env:
           OUT_DARK_GIF: ${{ steps.hearth.outputs.dark_gif }}
+          OUT_DARK_APNG: ${{ steps.hearth.outputs.dark_apng }}
           OUT_LIGHT_PNG: ${{ steps.hearth.outputs.light_png }}
           OUT_STATS: ${{ steps.hearth.outputs.stats_json }}
           OUT_CLASS: ${{ steps.hearth.outputs.hero_class }}
@@ -205,6 +233,7 @@ jobs:
         run: |
           set -euo pipefail
           test -s "$OUT_DARK_GIF"
+          test -s "$OUT_DARK_APNG"
           test -s "$OUT_LIGHT_PNG"
           test -s "$OUT_STATS"
           head -c 6 "$OUT_DARK_GIF" | grep -qx 'GIF89a'

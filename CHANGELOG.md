@@ -5,6 +5,25 @@ All notable changes to `git-hearth` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-20
+
+### Added
+- **Lossless Animated PNG (`APNG`) Output (`--format apng|all` / `encode_apng`):** Zero-dependency lossless APNG encoder (`PLTE` + `tRNS` indexed when `<= 255` unique opaque colors across all frames, full `RGBA8` otherwise) with dirty-rectangle delta cropping, consecutive-frame delay coalescing, and `dark_apng` / `light_apng` Action outputs.
+- **README Color-Scheme Palette Presets (`--palette` / `palette` Action input):** Harmonize your campfire with `catppuccin-mocha`, `tokyo-night`, `dracula`, `gruvbox`, or `nord` alongside the default GitHub Dark/Light palette.
+- **Atmospheric Weather Overrides (`--weather` / `weather` Action input):** Seamless 24-frame `clear`, `rain` (slanted droplets + clearing ripples), `mist` (drifting Bayer-dithered woodland ribbons), and `meteor` (multi-streak shower) modes.
+- **Contributed Org Repo Languages (`--include-org-repos` / `include_org_repos` Action input):** Blend language weights from `repositoriesContributedTo` in GraphQL without inflating personal star totals.
+- **PR & Code Review Camp Trophies:** Automatically extracts `totalPullRequestContributions`, `totalPullRequestReviewContributions`, and `totalIssueContributions` from GraphQL (zero extra API requests), unlocking a wooden **Quest Noticeboard** (`20+` PRs) and carved oak **Scroll Lectern** (`30+` reviews).
+- **Upgraded Interactive WASM Playground (`web/`):** Off-thread Web Worker rendering + debounced inputs, shareable URL query parameters (`Copy Share Link`), collapsible "What-If" RPG Stats Sandbox sliders, drag-and-drop `stats.json` import, Play/Pause + `1..24` frame scrubber, APNG downloads, and a Hardened Split Workflow snippet tab.
+- **Cloudflare Worker Dynamic Endpoint Template (`examples/cloudflare-worker/`):** Optional edge-cached WASM Worker for zero-commit profile README embeds.
+- **CI & Dependency Hygiene:** Added `.github/dependabot.yml` (Cargo + GitHub Actions), Rust `1.85` MSRV verification job in CI, and Node 24-native workflow actions across CI, Release, and Pages.
+
+### Changed
+- **Zero-Dependency Parallel Rendering (`std::thread::scope`):** Renders Dark/Light themes in `generate_assets` and all 9 presets in `git-hearth gallery` concurrently on native targets while preserving deterministic ordering and bit-exact outputs.
+- **GIF Consecutive-Frame Delay Coalescing:** Identical consecutive GIF frames fold cleanly into the preceding frame's delay instead of emitting redundant `1×1` transparent frames.
+
+### Fixed
+- **Documentation & Live Playground Links:** Updated Quick Start workflow snippets in `README.md` from removed `@v1.0.0` to floating `@v1` and linked directly to the live GitHub Pages playground.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

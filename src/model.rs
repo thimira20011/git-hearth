@@ -707,6 +707,106 @@ impl fmt::Display for AuroraLevel {
     }
 }
 
+/// Optional README color-scheme palette preset harmonized over the base scene palette.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColorPalette {
+    /// Default GitHub Dark (`#0d1117`) / GitHub Light (`#ffffff`) palette.
+    #[default]
+    Default,
+    /// Catppuccin Mocha / Latte pastel palette.
+    CatppuccinMocha,
+    /// Tokyo Night / Day deep indigo & cyan palette.
+    TokyoNight,
+    /// Dracula twilight violet & neon accent palette.
+    Dracula,
+    /// Gruvbox warm retro amber & moss palette.
+    Gruvbox,
+    /// Nord arctic slate & frost palette.
+    Nord,
+}
+
+impl fmt::Display for ColorPalette {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Default => f.write_str("default"),
+            Self::CatppuccinMocha => f.write_str("catppuccin-mocha"),
+            Self::TokyoNight => f.write_str("tokyo-night"),
+            Self::Dracula => f.write_str("dracula"),
+            Self::Gruvbox => f.write_str("gruvbox"),
+            Self::Nord => f.write_str("nord"),
+        }
+    }
+}
+
+impl FromStr for ColorPalette {
+    type Err = HearthError;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "default" | "auto" | "github" => Ok(Self::Default),
+            "catppuccin-mocha" | "catppuccin" => Ok(Self::CatppuccinMocha),
+            "tokyo-night" | "tokyonight" => Ok(Self::TokyoNight),
+            "dracula" => Ok(Self::Dracula),
+            "gruvbox" => Ok(Self::Gruvbox),
+            "nord" => Ok(Self::Nord),
+            other => Err(HearthError::InvalidInput {
+                field: "palette",
+                reason: format!(
+                    "expected default, catppuccin-mocha, tokyo-night, dracula, gruvbox, or nord, got '{other}'"
+                ),
+            }),
+        }
+    }
+}
+
+/// Optional atmospheric weather override layered seamlessly over the 24-frame loop.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WeatherOverride {
+    /// Automatic seasonal and biome weather (default).
+    #[default]
+    Auto,
+    /// Clear crisp sky without seasonal precipitation particles.
+    Clear,
+    /// Gentle slanted pixel rainfall with clearing splash ripples.
+    Rain,
+    /// Drifting low-lying Bayer-dithered woodland mist across the clearing.
+    Mist,
+    /// Multi-streak celestial meteor shower in dark scenes (enhanced starlight).
+    Meteor,
+}
+
+impl fmt::Display for WeatherOverride {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Auto => f.write_str("auto"),
+            Self::Clear => f.write_str("clear"),
+            Self::Rain => f.write_str("rain"),
+            Self::Mist => f.write_str("mist"),
+            Self::Meteor => f.write_str("meteor"),
+        }
+    }
+}
+
+impl FromStr for WeatherOverride {
+    type Err = HearthError;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "clear" => Ok(Self::Clear),
+            "rain" => Ok(Self::Rain),
+            "mist" => Ok(Self::Mist),
+            "meteor" => Ok(Self::Meteor),
+            other => Err(HearthError::InvalidInput {
+                field: "weather",
+                reason: format!("expected auto, clear, rain, mist, or meteor, got '{other}'"),
+            }),
+        }
+    }
+}
+
 /// Offline showcase presets for `--mock`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -852,6 +952,15 @@ pub struct GitHubStats {
     pub days_since_last_contribution: u32,
     /// Total stargazers across owned non-fork repositories.
     pub total_stars: u32,
+    /// Pull requests opened over the trailing year (unlocks camp quest noticeboard at `>= 20`).
+    #[serde(default)]
+    pub pr_count: u32,
+    /// Pull request reviews submitted over the trailing year (unlocks scroll lectern at `>= 30`).
+    #[serde(default)]
+    pub review_count: u32,
+    /// Issues opened over the trailing year.
+    #[serde(default)]
+    pub issue_count: u32,
     /// Language byte/damped weights stored in a deterministic sorted [`BTreeMap`].
     pub languages: BTreeMap<String, u64>,
 }
@@ -869,6 +978,10 @@ pub struct WorldOverrides {
     pub hero_class: Option<HeroClass>,
     /// Force a specific companion pet independently of hero class.
     pub pet: Option<PetKind>,
+    /// Optional color-scheme palette preset harmonized over the base scene palette.
+    pub palette: ColorPalette,
+    /// Optional atmospheric weather override (`Auto`, `Clear`, `Rain`, `Mist`, `Meteor`).
+    pub weather: WeatherOverride,
     /// Enable rounded pixel-art diorama frame border (default `true`).
     pub framed: bool,
     /// Enable subtle bottom-left 3x5 pixel RPG nameplate badge (default `false`).
@@ -885,6 +998,8 @@ impl Default for WorldOverrides {
             hemisphere: Hemisphere::North,
             hero_class: None,
             pet: None,
+            palette: ColorPalette::Default,
+            weather: WeatherOverride::Auto,
             framed: true,
             show_hud: false,
             enable_events: true,
@@ -963,6 +1078,18 @@ pub struct CampWorld {
     /// Resolved seasonal or account-anniversary visual accent.
     #[serde(default)]
     pub special_event: SpecialEvent,
+    /// Active README color-scheme palette preset.
+    #[serde(default)]
+    pub palette: ColorPalette,
+    /// Active atmospheric weather mode.
+    #[serde(default)]
+    pub weather: WeatherOverride,
+    /// Whether the wooden PR quest noticeboard stands in camp (`pr_count >= 20`).
+    #[serde(default)]
+    pub has_quest_board: bool,
+    /// Whether the oak code-review scroll lectern stands in camp (`review_count >= 30`).
+    #[serde(default)]
+    pub has_scroll_lectern: bool,
 }
 
 impl CampWorld {
@@ -1084,6 +1211,9 @@ impl CampWorld {
         let raw_level = 1_u32.saturating_add(((xp as f64).sqrt() * 0.75) as u32);
         let rpg_level = raw_level.clamp(1, 99) as u8;
 
+        let has_quest_board = stats.pr_count >= 20;
+        let has_scroll_lectern = stats.review_count >= 30;
+
         let special_event = if overrides.enable_events {
             resolve_special_event(reference_date, stats.account_created)
         } else {
@@ -1124,6 +1254,10 @@ impl CampWorld {
             show_hud: overrides.show_hud,
             hud_text: None,
             special_event,
+            palette: overrides.palette,
+            weather: overrides.weather,
+            has_quest_board,
+            has_scroll_lectern,
         }
     }
 }
@@ -1182,6 +1316,9 @@ mod tests {
             longest_gap_days: 15,
             days_since_last_contribution: 0,
             total_stars: 350,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages,
         }
     }
@@ -1395,6 +1532,8 @@ mod tests {
             hemisphere: Hemisphere::North,
             hero_class: Some(HeroClass::ArcaneMage),
             pet: Some(PetKind::CampCat),
+            palette: ColorPalette::TokyoNight,
+            weather: WeatherOverride::Rain,
             framed: false,
             show_hud: true,
             enable_events: false,
@@ -1404,6 +1543,8 @@ mod tests {
         assert_eq!(overridden.season, Season::Winter);
         assert_eq!(overridden.hero_class, HeroClass::ArcaneMage);
         assert_eq!(overridden.pet, PetKind::CampCat);
+        assert_eq!(overridden.palette, ColorPalette::TokyoNight);
+        assert_eq!(overridden.weather, WeatherOverride::Rain);
         assert_eq!(overridden.firefly_count, 0);
         assert!(!overridden.framed);
         assert!(overridden.show_hud);
@@ -1490,6 +1631,9 @@ mod tests {
             longest_gap_days: 45,
             days_since_last_contribution: 25,
             total_stars: 0,
+            pr_count: 0,
+            review_count: 0,
+            issue_count: 0,
             languages: BTreeMap::new(),
         };
         let w_dormant = CampWorld::from_stats(&dormant, date, WorldOverrides::default());
@@ -1514,9 +1658,14 @@ mod tests {
             longest_gap_days: 4,
             days_since_last_contribution: 0,
             total_stars: 1_500,
+            pr_count: 25,
+            review_count: 35,
+            issue_count: 10,
             languages: BTreeMap::new(),
         };
         let w_legend = CampWorld::from_stats(&legend, date, WorldOverrides::default());
+        assert!(w_legend.has_quest_board);
+        assert!(w_legend.has_scroll_lectern);
         assert_eq!(w_legend.fire_tier, FireTier::Eternal);
         assert_eq!(w_legend.camp_tier, CampTier::GuildPavilion);
         assert_eq!(w_legend.veteran_tier, VeteranTier::Elder);
